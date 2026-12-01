@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.7
 
 - Present Skillseal as part of the AgentLens family, with cross-links between
   the projects. The package, `skillseal` command, action, configuration paths
@@ -41,6 +41,7 @@
   verification, including nested and case-variant entries. Previously ignored
   Git metadata could change without invalidating approval. Rejection happens
   before cache lookup; parent repository metadata remains unaffected.
+- Skip Git metadata during AgentLens scans.
 
 ## 0.4.6
 

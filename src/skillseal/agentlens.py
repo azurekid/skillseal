@@ -85,13 +85,22 @@ def _collect(skill_dir: Path) -> _Skill:
     if not (skill_dir / SKILL_FILE).is_file():
         raise ScanError(f"{skill_dir} has no {SKILL_FILE}")
     paths, problems = _walk(skill_dir)
+    problems = [problem for problem in problems if not problem.startswith("git metadata not allowed: ")]
     if problems:
-        raise ScanError(f"{skill_dir}: " + "; ".join(problems))
-    # Same file set as signing: _walk already rejected symlinks and Git metadata.
-    paths = sorted(path for path in paths if path != SIGNATURE_FILE)
-    if not paths or len(paths) > MAX_FILES:
-        raise ScanError(f"AgentLens requires between 1 and {MAX_FILES} files per skill")
-    files, local = [], []
+        raise ScanError("; ".join(problems))
+    paths = sorted(path for path in paths if Path(path).name != SIGNATURE_FILE
+                   and not any(part.lower() == ".git" for part in Path(path).parts))
+    if not paths or len(paths) > 500:
+        raise ScanError("AgentLens requires between 1 and 500 files per skill")
+
+    boundary = "skillseal-" + uuid.uuid4().hex
+    parts = []
+    for name, value in (("discover", "true"), ("include_workflows", "false")):
+        parts.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
+        )
+    submitted: dict[str, Path] = {}
+    total = 0
     for relative in paths:
         if any(char in relative for char in ('"', "\r", "\n", "\\")):
             raise ScanError(f"unsupported AgentLens upload filename: {relative!r}")
