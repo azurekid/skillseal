@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "skillseal"
 version = "0.4.6"
-description = "Only run AI agent skills that were approved and signed. Checks OpenSSF Model Signing (OMS) signatures in agent hooks and before agent launches routed through Skillseal."
+description = "Skillseal, part of AgentLens: only run AI agent skills that were approved and signed. Checks OpenSSF Model Signing (OMS) signatures in agent hooks and before agent launches routed through Skillseal."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"
@@ -18,8 +18,10 @@ classifiers = [
 ]
 dependencies = [
   "model-signing>=1.1.1,<2",
-  # model-signing 1.1.1 imports OpenSSL without declaring it.
+  # model-signing 1.1.1 imports OpenSSL and certifi without declaring them; current
+  # sigstore releases no longer pull certifi in, so a fresh install could not verify.
   "pyopenssl>=24",
+  "certifi>=2024.2.2",
 ]
 
 [project.optional-dependencies]
@@ -30,6 +32,7 @@ skillseal = "skillseal.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/azurekid/skillseal"
+AgentLens = "https://agentlens.fyi"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/skillseal"]

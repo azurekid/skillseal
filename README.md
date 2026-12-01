@@ -1,5 +1,7 @@
 # Skillseal
 
+*Part of [AgentLens](https://agentlens.fyi).*
+
 **You gave your AI agent tools. Be deliberate about who gives it instructions.**
 
 A useful skill can save you hours. But once you've copied it into your project,
@@ -15,9 +17,10 @@ Works on **Windows, macOS and Linux**. No central server required.
 
 ## See it for yourself
 
-[Install Skillseal](GETTING-STARTED.md#install-skillseal) in an isolated Python
-environment with **pipx or uv**. Release wheels and source packages have GitHub
-build provenance; standalone downloads remain optional. Then run:
+First [install the standalone executable](GETTING-STARTED.md#install-skillseal).
+It is available for Windows x64, macOS Apple silicon, and Linux x64 and does not
+require Python. Python/pipx/uv installation is also available for other platforms.
+Then run:
 
 ```text
 skillseal demo
@@ -32,7 +35,7 @@ checks, protection setup, local signing, and enforcement. You can create a
 personal signing key without GitHub; existing trust restrictions still apply.
 See [local signing](GETTING-STARTED.md#local-signing-without-github).
 
-**[Try it on your own projects →](GETTING-STARTED.md#set-up-my-own-skills)**
+**[Try it on your own projects →](GETTING-STARTED.md#option-b-create-and-manage-approvals-in-github)**
 
 ## Keep the skills. Add an approval check.
 
@@ -139,6 +142,21 @@ changing between verification and agent access.
 - [Technical reference](REFERENCE.md)
 - [Reproducible trust and revocation lab](examples/TRUST-LAB.md)
 - [Release notes](CHANGELOG.md)
+
+## Part of AgentLens
+
+Skillseal is the enforcement side of [AgentLens](https://agentlens.fyi):
+
+- **[AgentLens](https://agentlens.fyi)** inspects agent instruction files and skills
+  for prompt injection, hidden instructions and unsafe commands
+  ([source](https://github.com/azurekid/AgentTrap)).
+- **Skillseal** makes sure an agent only uses skills that were reviewed and signed.
+- **[SkillVenom](https://github.com/azurekid/SkillVenom)** holds the red-team research
+  and defanged samples that test the detections.
+
+Skillseal works on its own: verification is local, and scanning stays on your machine by
+default. AgentLens scanning is an opt-in upload
+([what is sent and kept](ADMINISTRATION.md#optional-agentlens-scanning)).
 
 ## License
 

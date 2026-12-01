@@ -1,5 +1,5 @@
 name: skillseal sign
-description: Scan and sign agent skills with an organization approval authority or Sigstore.
+description: Skillseal, part of AgentLens. Scan and sign agent skills with an organization approval authority or Sigstore.
 author: azurekid
 branding:
   icon: shield
@@ -28,6 +28,12 @@ inputs:
     description: Sign without a scan gate (not recommended).
     required: false
     default: "false"
+  threat-intel-auth-key:
+    description: >
+      Optional abuse.ch Auth-Key from a GitHub secret, for scan commands that use
+      --threat-intel abusech. Exposed to the scan step only, as ABUSECH_AUTH_KEY.
+    required: false
+    default: ""
   only-changed:
     description: Only sign skills that are unsigned or whose signature no longer matches.
     required: false
@@ -68,5 +74,6 @@ runs:
         APPROVAL_PRIVATE_KEY: ${{ inputs.approval-private-key }}
         APPROVAL_CERTIFICATE: ${{ inputs.approval-certificate }}
         APPROVAL_CERTIFICATE_CHAIN: ${{ inputs.approval-certificate-chain }}
+        ABUSECH_AUTH_KEY: ${{ inputs.threat-intel-auth-key }}
       run: |
         python -m skillseal.action

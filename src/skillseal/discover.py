@@ -80,9 +80,13 @@ def find_skills(root: Path) -> list[Path]:
         except OSError:
             return
         for e in entries:
-            if e.name in SKIP_DIRS:
-                continue
             try:
+                if e.name in SKIP_DIRS:
+                    # Never descend into these, but a skill *named* like one is still a skill:
+                    # skipping it would let an agent load a folder skillseal never verifies.
+                    if e.is_dir(follow_symlinks=True) and os.path.isfile(os.path.join(e.path, SKILL_FILE)):
+                        found.append(Path(e.path))
+                    continue
                 # Skill installers (for example `npx skills`) symlink skill folders into agent dirs.
                 if e.is_dir(follow_symlinks=True):
                     walk(Path(e.path), depth + 1)

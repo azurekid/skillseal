@@ -269,7 +269,7 @@ def run_menu() -> int:
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         print("The menu needs an interactive terminal. Use skillseal --help for scriptable commands.", file=sys.stderr)
         return 2
-    print(f"Skillseal {__version__}")
+    print(f"Skillseal {__version__} - part of AgentLens")
     print("Check approvals, protect your agent, and sign reviewed skills.")
     print("No changes are made without confirmation. Ctrl+C exits.")
     while True:

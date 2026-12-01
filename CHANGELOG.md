@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+- Present Skillseal as part of the AgentLens family, with cross-links between
+  the projects. The package, `skillseal` command, action, configuration paths
+  and file formats are unchanged.
+- Declare `certifi` as a dependency. `model-signing` imports it without
+  declaring it, and current `sigstore` releases no longer install it, so fresh
+  installations failed every verification.
+- Rate scan findings by destination instead of keywords. Credential wording
+  without a destination is `LOW`, negated or quoted injection phrases are
+  `MEDIUM`, and download-and-execute commands depend on their source. Detect
+  `irm … | iex` and other PowerShell download-and-execute forms. Report binary
+  files that cannot be content-scanned. Every finding has a rule ID and fingerprint.
+- Add `skillseal scan --config` for reviewer-maintained trusted domains,
+  severity overrides (including AgentLens rules) and line-bound suppressions,
+  and `--json` output.
+- Add opt-in threat intelligence: offline indicator feeds (`--ioc-feed`) and
+  abuse.ch URLhaus, ThreatFox and MalwareBazaar lookups (`--threat-intel abusech`)
+  that send only hostnames, URLs and file hashes. Known-malicious indicators are
+  `CRITICAL`. Add the `threat-intel-auth-key` action input and the
+  `abusech-auth-key` reusable-workflow secret.
+- Upload all skills of an AgentLens scan or approval run together instead of
+  one request per skill, keeping per-skill results, so repositories with more
+  than ten skills no longer hit the service rate limit and lose approvals.
+  Retry brief rate-limit responses and accept file-level (line 0) findings.
+- Scan files AgentLens cannot or does not inspect with the local heuristics,
+  noted as `SS402`, instead of failing the scan. Previously most real skills
+  (with `LICENSE.txt`, schemas or fonts) failed with a scan error and lost
+  approval. Binary files and overlong lines are no longer uploaded; `SKILL.md`
+  must still be inspected by AgentLens.
+- Scan the same files that signing covers: symlinks and Git metadata are scan
+  errors instead of being skipped.
+- Discover skills in folders named `node_modules`, `.venv`, `venv` or
+  `__pycache__`; previously they were never verified.
+- Reject non-boolean `allow_repo_signers` and non-list `trusted_signers` or
+  `skill_roots` in policies. A quoted `"false"` previously trusted repository
+  signers. Affected policies now fail closed with a policy error.
 - Reject `.git` directories and pointer files inside skills during signing and
   verification, including nested and case-variant entries. Previously ignored
   Git metadata could change without invalidating approval. Rejection happens

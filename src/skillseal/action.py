@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 from . import SIGNATURE_FILE, SKILL_FILE
+from .agentlens import BATCH_ENV, CACHE_ENV
 from .policy import GITHUB_ISSUER, Policy, Signer
 from .sign import SignError, remove_signature, run_scanner
 from .verify import verify_skill
@@ -60,6 +61,11 @@ def run() -> int:
     # Scan before writing any private key to disk. Scanners receive no PEM inputs.
     removed: list[str] = []
     blocked = False
+    # Scanners still run once per skill; these let an uploading scanner (skillseal scan
+    # --agentlens-url) send every selected skill in one request and keep per-skill results.
+    scan_cache = tempfile.TemporaryDirectory(prefix="skillseal-scan-", dir=os.environ.get("RUNNER_TEMP"))
+    os.environ[BATCH_ENV] = json.dumps([str(Path(skill).resolve()) for skill in skills])
+    os.environ[CACHE_ENV] = str(Path(scan_cache.name) / "agentlens.json")
     try:
         for skill in skills:
             path = Path(skill)
@@ -83,6 +89,10 @@ def run() -> int:
                 removed.append(skill)
     finally:
         _output("removed", removed)
+        # Scanner-only settings: nothing after this point needs them.
+        for name in ("ABUSECH_AUTH_KEY", BATCH_ENV, CACHE_ENV):
+            os.environ.pop(name, None)
+        scan_cache.cleanup()
     if blocked:
         return 1
 

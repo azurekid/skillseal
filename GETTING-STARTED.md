@@ -2,85 +2,108 @@
 
 [Overview](README.md) | [Set up signing](APPROVAL.md) | [Technical reference](REFERENCE.md)
 
-**Keep control of the skills your AI agent uses—on your own projects or with a team.**
-No company account, administrator or central server is required for personal use.
-These steps require Skillseal **v0.4.0 or newer**.
+This guide has two parts:
+
+1. Install Skillseal.
+2. Choose one trust setup:
+   - use an existing team's approvals,
+   - create approvals for your own GitHub repository, or
+   - create a personal local signing key.
+
+No company account or central server is required for personal use.
+Skillseal v0.4.0 or newer is required.
 
 <a id="step-1-install-skillseal"></a>
+<a id="install-skillseal"></a>
 
-## Install Skillseal
+## 1. Install Skillseal
 
-### Recommended: isolated Python package
+The standalone installer is the simplest option. It does not require Python,
+pip, pipx, or administrator access.
 
-Use Python **3.10+** with [pipx](https://pipx.pypa.io/stable/installation/)
-or [uv](https://docs.astral.sh/uv/getting-started/installation/). Both keep
-Skillseal and its dependencies isolated from other Python applications.
-This works on Windows, macOS and Linux without downloading the standalone
-PyInstaller executable.
+### Windows
 
-Python wheels and source archives are included in releases built with the Python
-package release workflow. Choose one on the
-[release page](https://github.com/azurekid/skillseal/releases), replace `VERSION`
-below with its version number (without `v`), then run:
+Open PowerShell and run:
+
+```powershell
+irm https://raw.githubusercontent.com/azurekid/skillseal/main/install.ps1 | iex
+```
+
+The installer places `skillseal.exe` in your user `Programs` folder and updates
+your user `PATH`. Close and reopen terminal windows before continuing.
+
+### macOS or Linux
+
+Open a terminal and run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/azurekid/skillseal/main/install.sh | sh
+```
+
+Supported standalone targets:
+
+| System | Supported |
+| --- | --- |
+| macOS Apple silicon | Yes |
+| Windows x64 | Yes |
+| Linux x64, glibc 2.35 or newer | Yes |
+| macOS Intel or Linux ARM | Use the Python package option below |
+
+The macOS/Linux installer adds `~/.local/bin` to the shell `PATH`. Open a new
+terminal, or add it to the current terminal with:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+### Verify the standalone installation
+
+```text
+skillseal --version
+```
+
+The version must be `0.4.0` or newer.
+
+If managed-device software controls block the standalone executable, use the
+Python package installation or ask your administrator about the organization's
+approved application policy.
+
+### Alternative: Python package
+
+Use this when the standalone binary is not available for your platform or is
+blocked by application controls.
+
+Python 3.10 or newer is required. [pipx](https://pipx.pypa.io/stable/installation/)
+or [uv](https://docs.astral.sh/uv/getting-started/installation/) is recommended
+because it keeps Skillseal dependencies isolated.
+
+Download a wheel from the
+[release page](https://github.com/azurekid/skillseal/releases), replace
+`VERSION` with the release number, and run:
 
 ```text
 pipx install "https://github.com/azurekid/skillseal/releases/download/vVERSION/skillseal-VERSION-py3-none-any.whl"
 pipx ensurepath
 ```
 
-Or with uv:
+With uv:
 
 ```text
 uv tool install --from "https://github.com/azurekid/skillseal/releases/download/vVERSION/skillseal-VERSION-py3-none-any.whl" skillseal
 uv tool update-shell
 ```
 
-For provenance verification **before installation**, download the wheel and
-follow the [verification steps](REFERENCE.md#verify-a-python-release), then
-install that local file instead:
+There is no package-index publication configured. Do not run
+`pipx install skillseal` or `uv tool install skillseal`; it is not a supported
+installation source.
 
-```text
-pipx install ./skillseal-VERSION-py3-none-any.whl
-```
-
-There is no PyPI publishing configured; use the release wheel, not
-`pipx install skillseal`. Package installation still installs dependencies and a
-command launcher (typically a small `.exe` on Windows). It does not bypass
-application-control policy. Follow your organization's software approval rules.
-
-### Optional: standalone installation without Python
-
-If Python is unavailable, the existing standalone installers remain available.
-These binaries are not Authenticode or Apple Developer ID signed and may be
-blocked on managed devices. See [release verification and installation
-alternatives](REFERENCE.md#installation-alternatives).
-
-Windows PowerShell:
-
-```powershell
-irm https://raw.githubusercontent.com/azurekid/skillseal/main/install.ps1 | iex
-```
-
-macOS (Apple silicon) or Linux (x64, glibc 2.35+):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/azurekid/skillseal/main/install.sh | sh
-```
-
-These installers check download checksums, not GitHub attestations. To verify
-provenance before execution, use the manual steps in the reference instead.
-
-**Open a new terminal**, then run:
-
-```text
-skillseal --version
-```
-
-Expected: `skillseal 0.4.0` or newer.
+For checksum and GitHub provenance verification, see
+[verify a Python release](REFERENCE.md#verify-a-python-release). The standalone
+installers verify their release checksum, but do not verify GitHub attestations.
 
 <a id="five-minute-setup"></a>
 
-## Try it first
+## 2. Try it first
 
 ```text
 skillseal demo
@@ -90,123 +113,79 @@ Expected: three `PASS` lines. The demo shows approved skills passing and edited
 or unsigned skills being rejected. It does not change your settings or connect
 to your agent.
 
-## Choose your setup
+## 3. Choose a trust setup
 
-For a guided menu, run this in an interactive terminal:
+### Option A: Use approvals from someone you trust
 
-```text
-skillseal
-```
+Get a `skillseal-team.zip` package from the person or team that approves your
+skills. Do not unzip it or accept it from an untrusted channel.
 
-Or run `skillseal menu`. Choose a number to check skills, set up protection,
-scan and sign locally, enable enforcement, or view help. Each action returns
-to the menu; choose `0` to go back or exit. Ctrl+C exits. Existing commands
-and JSON output remain available for scripts; the menu never prompts when
-stdin or stdout is redirected.
-
-| Your situation | Next step |
-| --- | --- |
-| I want to sign locally without GitHub | [Local signing](#local-signing-without-github) |
-| I use skills in my own projects | [Set up my own skills](#set-up-my-own-skills) |
-| Someone already approves skills for me | [Use an existing setup](#use-an-existing-setup) |
-| I want to approve skills for others too | [Set up signing](APPROVAL.md), then share the package |
-
-## Local signing without GitHub
-
-1. Run `skillseal`, choose **Set up protection**, then **Create a personal local
-   signing key and install hooks**. Select your agent and project folder.
-2. Review and confirm the key location, trust change, and hook installation.
-   The private key stays outside the project. A new policy starts in audit
-   mode; an existing policy keeps its mode, signers and revocations.
-3. Choose **Scan and sign a local skill**. Skillseal discovers skill folders
-   in the project and any additional configured skill roots; select the folder
-   you want to review and approve. The local heuristic scan runs automatically
-   and blocks HIGH/CRITICAL findings.
-4. Choose the existing-key option. If a private key matching a trusted public
-   key is found beside it, Skillseal uses that key automatically; otherwise,
-   enter the private-key path. Review the files and confirm signing. The menu
-   verifies the result against your policy. On a rejected or failed scan, the
-   previous approval signature is removed.
-5. Restart your agent, choose **Check my skills and trust policy**, then
-   **Enable enforcement** when ready. Test the agent's blocking behavior below.
-
-No signing key is uploaded. Protect the private-key folder with your account's
-access controls and never commit or share the private key. The scanner is not a
-substitute for reviewing instructions and scripts.
-
-The menu can also use existing keys, CA-issued certificates, or online Sigstore
-authentication. It does not automatically trust an existing signer. Managed
-system policies cannot be changed through personal-key setup. A policy with
-`require_ca_issued` rejects personal raw keys; use an approved certificate or
-Sigstore identity instead.
-
-Signing covers a whole skill folder, not arbitrary individual files. For
-scriptable local signing commands, see
-[Sign without GitHub Actions](ADMINISTRATION.md#sign-without-github-actions).
-
-## Set up my own skills
-
-You decide which skills to approve. Your private GitHub repository can scan and
-sign them; Skillseal checks those approvals on your computer.
-
-1. Follow [Set up signing](APPROVAL.md) in your own skills repository.
-   A personal GitHub account and private repository are fine.
-2. Connect your machine using the package setup created. The wizard prints its
-   location outside the repository, under `~/.skillseal/exports/`:
-
-   ```text
-   skillseal setup --bundle "~/.skillseal/exports/OWNER/REPO/skillseal-team.zip"
-   ```
-
-3. Continue with [Restart your agent](#3-restart-your-agent), then check and
-   enable blocking below.
-
-Despite the filenames, `skillseal-team.zip` also works for one person.
-The signing command is currently called `setup organization`; it does **not**
-require a GitHub organization. Enter your own name or a project name when asked.
-
-<a id="join-your-team"></a>
-
-## Use an existing setup
-
-### 1. Get the setup package
-
-Use the **`skillseal-team.zip`** you created yourself, or one received directly
-from someone whose skill approvals you trust.
-Do not unzip it.
-
-### 2. Run setup
-
-Open your project in a terminal and run this command.
-Replace the example path with the location of the ZIP you received:
+Open the project that contains your skills, then run:
 
 ```text
 skillseal setup --bundle "/path/to/skillseal-team.zip"
 ```
 
-Check the displayed name, then confirm. If someone sent you the package, check
-with them if you are unsure about its origin or the displayed key fingerprint.
+For Claude Code, add `--agent claude`; for Codex use `--agent codex`, Gemini
+CLI use `--agent gemini`, and OpenCode use `--agent opencode`.
 
-This command sets up **Copilot**. For another agent, add one of:
+Review the displayed organization name and key fingerprint before confirming.
+This setup:
 
-| Your agent | Add to the command |
-| --- | --- |
-| Claude Code | `--agent claude` |
-| Codex | `--agent codex` |
-| Gemini CLI | `--agent gemini` |
-| OpenCode | `--agent opencode` |
+- installs the approval public key,
+- creates hooks for the selected agent,
+- starts in audit mode, and
+- does not install the approval private key on your machine.
 
-For example:
+Continue with [Verify and enable enforcement](#verify-and-enable-enforcement).
 
-```text
-skillseal setup --bundle "/path/to/skillseal-team.zip" --agent claude
-```
+### Option B: Create and manage approvals in GitHub
 
-Use the same agent option with `check` and `setup enforce` below.
+Use this if you want to review skills and publish signed copies:
+
+1. Create or choose a repository that contains your skills.
+2. Follow [Set up signing](APPROVAL.md).
+3. Complete the setup wizard to create the GitHub signing workflow and the
+   `skillseal-team.zip` package.
+4. Install the package on your machine with the command printed by the wizard,
+   similar to:
+
+   ```text
+   skillseal setup --bundle "~/.skillseal/exports/OWNER/REPO/skillseal-team.zip"
+   ```
+
+The signing command is named `setup organization`, but it does not require a
+GitHub organization and can be used by one person.
+
+Continue with [Verify and enable enforcement](#verify-and-enable-enforcement).
+
+### Option C: Sign locally without GitHub
+
+Run `skillseal`, then choose:
+
+**Set up protection** → **Create a personal local signing key and install hooks**.
+
+After reviewing and confirming the setup:
+
+1. Choose **Scan and sign a local skill**.
+2. Select the skill folder to review.
+3. Confirm signing after the local scan passes.
+4. Restart the agent and continue with the verification steps below.
+
+The private key stays outside the project and is never uploaded. The built-in
+scanner is heuristic and does not replace manual review of instructions or
+scripts.
+
+For repeatable commands, use [Sign without GitHub Actions](ADMINISTRATION.md#sign-without-github-actions).
+CA-issued certificates and Sigstore identities are also supported by advanced
+setup.
 
 <a id="step-4-connect-skillseal-to-your-agent"></a>
+<a id="verify-and-enable-enforcement"></a>
 
-### 3. Restart your agent
+## 4. Verify and enable enforcement
+
+### Restart and confirm the hooks
 
 Close and reopen it. Check that it loads its Skillseal hooks: these are the
 checks Skillseal runs before tool use.
@@ -216,12 +195,11 @@ checks Skillseal runs before tool use.
 - **Codex:** open `/hooks` and approve the Skillseal entry.
 - **Gemini or OpenCode:** fully restart the application.
 
-Setup starts in **audit mode**. It reports problems but does not block work yet.
-It installs the package's public key and adds it to `trusted_signers`.
-An empty default policy from `skillseal init` is backed up and replaced only
-after you confirm trust. Existing custom policies are not overwritten.
+Audit mode reports problems but does not block work yet. The setup package
+installs the public key and adds it to `trusted_signers`. Existing custom
+policies are not overwritten.
 
-## Check and switch on blocking
+### Check all discovered skills
 
 Use skills you have reviewed and signed, or approved copies from someone you
 trust, including their `skill.oms.sig`
@@ -259,6 +237,25 @@ If the agent still runs the command, do not assume blocking is working.
 Check that your agent loads its Skillseal hooks, or ask for help. Copilot hook timeouts can
 allow a command through.
 
+### GitHub.com and hosted coding agents
+
+Project hooks do not protect a hosted GitHub coding-agent session that does not
+run the local `.github/hooks/skillseal.json` configuration. Skillseal's GitHub
+workflow is a signing and merge-time approval mechanism, not currently a
+runtime gate inside GitHub.com.
+
+For GitHub Portal use:
+
+1. Keep skill changes on a protected signing branch.
+2. Require a pull-request or merge-group workflow that runs `skillseal check`.
+3. Configure the workflow as a required status check in a branch ruleset or
+   branch protection rule.
+4. Protect the trust policy and approval workflow from unauthorized edits.
+
+This prevents unsigned or changed skills from reaching a protected branch.
+Local runtime hooks still provide separate defense for VS Code and Copilot CLI
+where they are installed and supported.
+
 ## Everyday use
 
 With hooks installed, use your agent normally. Run `skillseal check` when you
@@ -279,11 +276,12 @@ mode. Launching the agent directly bypasses this startup gate; configured hooks
 then provide defense in depth. This is not a sandbox and assumes skill files
 aren't changed between verification and agent access.
 
-To update a Python-package installation, close your agents, choose the new
-release version, and repeat the `pipx install` or `uv tool install` command above
-with `--force` and the new wheel URL. This replaces the isolated installation;
-your Skillseal settings stay. For a standalone installation, rerun its original
-installer.
+To update a standalone installation, close your agents and rerun the original
+installer command. Your Skillseal trust settings stay in place.
+
+To update a Python-package installation, close your agents and repeat the
+release-wheel command with `--force`. This replaces the isolated installation;
+your Skillseal trust settings stay in place.
 
 ## Need help?
 

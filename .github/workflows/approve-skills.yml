@@ -33,6 +33,9 @@ on:
       approval-certificate-chain:
         description: Dedicated approval CA bundle PEM for certificate method.
         required: false
+      abusech-auth-key:
+        description: Optional abuse.ch Auth-Key for scan commands using --threat-intel abusech.
+        required: false
     outputs:
       signed:
         description: Space separated skill folders that were signed.
@@ -73,6 +76,7 @@ jobs:
           approval-private-key: ${{ secrets.approval-private-key }}
           approval-certificate: ${{ secrets.approval-certificate }}
           approval-certificate-chain: ${{ secrets.approval-certificate-chain }}
+          threat-intel-auth-key: ${{ secrets.abusech-auth-key }}
           skills: ${{ inputs.skills }}
           scan: ${{ inputs.scan }}
           only-changed: ${{ inputs.only-changed }}

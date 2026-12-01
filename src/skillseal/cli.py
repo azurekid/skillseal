@@ -11,12 +11,13 @@ import sys
 from pathlib import Path
 
 from . import SKILL_FILE, __version__, cache
-from .agentlens import scan_agentlens
+from .agentlens import scan_agentlens_batched
 from .discover import AGENTS, discover
 from .hooks import run_hook
 from .install import install, uninstall
 from .policy import GITHUB_ISSUER, MODES, Policy, PolicyError, load_policy, repo_policy_path, user_policy_path
-from .scan import ScanError, scan_exceeds_threshold, scan_skill
+from .scan import (RULES, SEVERITIES, Finding, ScanConfig, ScanError, extract_indicators, finalize, load_config,
+                   scan_exceeds_threshold, scan_file, scan_skill)
 from .sign import SignError, remove_signature, run_scanner, sign_skill
 from .verify import Result, _walk, verify_skill
 
@@ -188,26 +189,66 @@ def cmd_sign(a) -> int:
 
 
 def cmd_scan(a) -> int:
+    from .intel import AbuseCh, feed_findings, load_feed
+
+    # Configuration problems are errors before any skill is scanned or uploaded.
+    config = load_config(Path(a.config)) if a.config else ScanConfig()
+    feeds = [load_feed(path) for path in (*config.ioc_feeds, *(Path(f) for f in a.ioc_feed or []))]
+    online = AbuseCh.from_env() if a.threat_intel == "abusech" else None
+    source = "AgentLens" if a.agentlens_url else "heuristic"
+    if feeds or online:
+        source += " or threat-intel"
+
+    skills = [Path(directory) for directory in a.dirs]
+    # One AgentLens upload for all skills (shared across scanner calls inside the action).
+    remote = scan_agentlens_batched(skills, a.agentlens_url) if a.agentlens_url else {}
+
     failed = False
     errors = False
-    for directory in a.dirs:
-        skill = Path(directory)
+    report = []
+    for skill in skills:
         try:
-            findings = scan_agentlens(skill, a.agentlens_url) if a.agentlens_url else scan_skill(skill)
+            if a.agentlens_url:
+                result = remote[skill]
+                if isinstance(result, ScanError):
+                    raise result
+                findings = list(result.findings)
+                # Every file is still covered: what AgentLens did not inspect is scanned locally.
+                for relative in result.uninspected:
+                    findings += scan_file(skill / relative, config)
+                if result.uninspected:
+                    names = ", ".join(result.uninspected[:5]) + (" ..." if len(result.uninspected) > 5 else "")
+                    findings.append(Finding(skill / SKILL_FILE, 0, "LOW",
+                                            f"SS402 {len(result.uninspected)} {RULES['SS402']}: {names}", "SS402"))
+            else:
+                findings = scan_skill(skill, config)
+            if feeds or online:
+                indicators = extract_indicators(skill)
+                findings += feed_findings(indicators, feeds)
+                if online:
+                    findings += online.findings(indicators, config)
+            findings = finalize(skill, findings, config)
         except ScanError as exc:
             print(f"[ERROR] {exc}", file=sys.stderr)
+            report.append({"skill": str(skill), "error": str(exc), "findings": []})
             errors = True
             continue
+        report.append({"skill": str(skill), "findings": [f.to_dict() for f in findings]})
+        failed = failed or scan_exceeds_threshold(findings, a.fail_on)
+        if a.json:
+            continue
         if not findings:
-            source = "AgentLens" if a.agentlens_url else "heuristic"
             print(f"[CLEAN] {skill}: no {source} findings")
             continue
         for finding in findings:
-            print(
-                f"[{finding.severity}] {finding.path}:{finding.line}: "
-                f"{finding.description}"
-            )
-        failed = failed or scan_exceeds_threshold(findings, a.fail_on)
+            label = f"SUPPRESSED {finding.severity}" if finding.suppressed else finding.severity
+            line = f"[{label}] {finding.path}:{finding.line}: {finding.description} [fp:{finding.fingerprint}]"
+            print(line + (f" - {finding.suppressed}" if finding.suppressed else ""))
+        active = [f for f in findings if not f.suppressed]
+        print(f"[SUMMARY] {skill}: {len(active)} finding(s), {len(findings) - len(active)} suppressed; "
+              f"blocking at {a.fail_on}: {'yes' if scan_exceeds_threshold(findings, a.fail_on) else 'no'}")
+    if a.json:
+        print(json.dumps(report, indent=2))
     if errors:
         return 2
     return 1 if failed else 0
@@ -351,7 +392,7 @@ def cmd_setup(a) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="skillseal", description="Only run agent skills that were approved and signed.")
+    p = argparse.ArgumentParser(prog="skillseal", description="Skillseal, part of AgentLens (https://agentlens.fyi): only run agent skills that were approved and signed.")
     p.add_argument("--version", action="version", version=f"skillseal {__version__}")
     sub = p.add_subparsers(dest="cmd")
     p.set_defaults(func=cmd_menu)
@@ -412,8 +453,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("scan", help="scan skill folders locally or explicitly upload to AgentLens")
     s.add_argument("dirs", nargs="+")
-    s.add_argument("--fail-on", choices=["LOW", "MEDIUM", "HIGH", "CRITICAL"], default="MEDIUM",
-                   help="exit 1 when a finding at or above this severity is found (default: MEDIUM)")
+    s.add_argument("--fail-on", choices=SEVERITIES, default="MEDIUM",
+                   help="exit 1 when an unsuppressed finding at or above this severity is found (default: MEDIUM)")
+    s.add_argument("--config", metavar="JSON",
+                   help="reviewer-maintained scan config: trusted_domains, severity_overrides, suppressions, ioc_feeds")
+    s.add_argument("--ioc-feed", action="append", metavar="FILE",
+                   help="local threat-intel indicator list (domains, IPs, CIDRs, URLs, SHA-256); repeatable; "
+                        "matches are CRITICAL and nothing is uploaded")
+    s.add_argument("--threat-intel", choices=["abusech"],
+                   help="opt in to abuse.ch lookups (URLhaus, ThreatFox, MalwareBazaar) with ABUSECH_AUTH_KEY; "
+                        "sends hostnames, URLs and file hashes, never file contents")
+    s.add_argument("--json", action="store_true", help="print findings, fingerprints and suppressions as JSON")
     s.add_argument("--agentlens-url", metavar="HTTPS_URL",
                    help="opt in to uploading skill files to this AgentLens base URL; review its retention policy first")
     s.set_defaults(func=cmd_scan)

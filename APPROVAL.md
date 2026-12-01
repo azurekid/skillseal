@@ -10,6 +10,7 @@ Set up signing once, then connect your own machine. Sharing with others is optio
 You need:
 
 - [Skillseal v0.4.0 or newer](GETTING-STARTED.md#install-skillseal).
+  The standalone installer does not require Python or administrator access.
 - A GitHub repository for skills you review and approve. A personal account
   and private repository work; a GitHub organization is not required.
 - [GitHub CLI](https://cli.github.com), signed in with `gh auth login`.
@@ -72,11 +73,10 @@ skillseal setup --bundle "~/.skillseal/exports/OWNER/REPO/skillseal-team.zip"
 The package works for one person too; there is no need to send it anywhere.
 This step installs your public approval key and configures `trusted_signers`;
 creating the signing workflow alone does not configure your machine's trust.
-Continue with [Restart your agent](GETTING-STARTED.md#3-restart-your-agent)
-and enable blocking.
+Continue with [Verify and enable enforcement](GETTING-STARTED.md#verify-and-enable-enforcement).
 
 **Sharing with others?** Send `skillseal-team.zip` through a channel they trust.
-They follow [Getting started](GETTING-STARTED.md#use-an-existing-setup).
+They follow [Option A: use approvals from someone you trust](GETTING-STARTED.md#option-a-use-approvals-from-someone-you-trust).
 They do not need your private key or GitHub access to verify signed skills.
 
 The welcome skill is ready to use in this repository for Copilot, Codex, Gemini

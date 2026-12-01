@@ -294,7 +294,9 @@ def _run(how, payload, cwd, shell_exe=None):
 
 
 def _real_skillseal(tmp_path):
-    found = shutil.which("skillseal") or shutil.which("skillseal", path=str(Path(sys.executable).parent))
+    # Prefer the console script of the environment under test: a skillseal elsewhere on PATH
+    # (for example a standalone PyInstaller build) is a different program and breaks when copied.
+    found = shutil.which("skillseal", path=str(Path(sys.executable).parent)) or shutil.which("skillseal")
     if not found:
         pytest.skip("skillseal console script not installed")
     # A copy in a folder with a space and an apostrophe proves the quoting.

@@ -227,3 +227,20 @@ def test_workflow_commits_signature_deletions_after_scan_failure(tmp_path, keys)
     remote_head = subprocess.run(["git", "--git-dir", str(remote), "rev-parse", "refs/heads/main"],
                                  check=True, capture_output=True, text=True).stdout
     assert remote_head == git("rev-parse", "HEAD")
+
+
+def test_scanners_get_the_batch_and_it_is_removed_before_signing(tmp_path, keys):
+    skill, env = action_env(tmp_path, keys)
+    probe = tmp_path / "probe.py"
+    seen = tmp_path / "seen.txt"
+    probe.write_text(
+        "import os, sys\n"
+        f"open({str(seen)!r}, 'a').write(os.environ.get('SKILLSEAL_SCAN_BATCH', '') + '|' "
+        "+ str(os.path.isdir(os.path.dirname(os.environ.get('SKILLSEAL_SCAN_CACHE', '/none/x')))) + '\\n')\n"
+    )
+    env["SCAN"] = f'"{sys.executable}" "{probe}" {{path}}'
+    env["ALLOW_NO_SCAN"] = "false"
+    assert invoke(env).returncode == 0
+    batch, cache_dir_exists = seen.read_text().strip().split("|")
+    assert str(skill.resolve()) in batch and cache_dir_exists == "True"
+    assert not list(Path(env["RUNNER_TEMP"]).iterdir())  # cache removed with the scan phase

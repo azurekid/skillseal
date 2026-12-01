@@ -105,3 +105,16 @@ def test_system_ca_requirement_overrides_user(tmp_path, keys, isolated_env, monk
     monkeypatch.setattr(policy_mod, "system_policy_path", lambda: path)
     write_policy(isolated_env / ".config/skillseal/policy.json", keys[1], require_ca_issued=False)
     assert load_policy(project=tmp_path).require_ca_issued is True
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("allow_repo_signers", "false"),  # bool("false") is True: must not silently trust repo signers
+    ("allow_repo_signers", 0),
+    ("skill_roots", "skills"),
+    ("trusted_signers", {"name": "x"}),
+])
+def test_mistyped_policy_fields_are_errors(tmp_path, field, value):
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps({field: value}))
+    with pytest.raises(PolicyError, match=field):
+        load_policy(explicit=path)

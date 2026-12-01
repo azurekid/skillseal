@@ -141,8 +141,17 @@ def _layer(data: dict, path: Path) -> Policy:
     require_ca_issued = data.get("require_ca_issued", False)
     if not isinstance(require_ca_issued, bool):
         raise PolicyError(f"{path}: require_ca_issued must be a boolean")
-    signers = [Signer.parse(s, path.parent) for s in data.get("trusted_signers", [])]
-    roots = [str(r) for r in data.get("skill_roots", [])]
+    allow_repo_signers = data.get("allow_repo_signers", False)
+    if not isinstance(allow_repo_signers, bool):
+        # bool("false") is True: a quoted value must not silently trust repository signers.
+        raise PolicyError(f"{path}: allow_repo_signers must be true or false")
+    raw_signers = data.get("trusted_signers", [])
+    if not isinstance(raw_signers, list):
+        raise PolicyError(f"{path}: trusted_signers must be a list")
+    signers = [Signer.parse(s, path.parent) for s in raw_signers]
+    roots = data.get("skill_roots", [])
+    if not isinstance(roots, list) or not all(isinstance(r, str) and r for r in roots):
+        raise PolicyError(f"{path}: skill_roots must be a list of folder paths")
     revoked = data.get("revoked_skills", {})
     if not isinstance(revoked, dict):
         raise PolicyError(f"{path}: revoked_skills must be an object mapping SHA256 digests to reasons")
@@ -154,8 +163,8 @@ def _layer(data: dict, path: Path) -> Policy:
     return Policy(
         mode=mode,
         signers=signers,
-        skill_roots=roots,
-        allow_repo_signers=bool(data.get("allow_repo_signers", False)),
+        skill_roots=list(roots),
+        allow_repo_signers=allow_repo_signers,
         sources=[str(path)],
         revoked_skills=dict(revoked),
         require_ca_issued=require_ca_issued,

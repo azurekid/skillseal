@@ -132,8 +132,9 @@ apply the printed `plugins.load.paths` snippet. This integration is not tested.
 
 ### Installation alternatives
 
-The [recommended installation](GETTING-STARTED.md#install-skillseal) uses an
-isolated Python environment managed by pipx or uv. Python 3.10+ is required.
+The [recommended installation](GETTING-STARTED.md#install-skillseal) uses the
+standalone executable and does not require Python. Python 3.10+ with pipx or uv
+is available as an alternative.
 Release wheels include the signed starter examples, and source distributions
 are available for environments that build their own packages. There is no PyPI
 publishing configured.
@@ -378,7 +379,7 @@ skillseal raises the bar a lot, but it is not a sandbox:
 * **Gemini CLI treats exit code 1 as a warning.** skillseal never uses exit 1 to block there; it returns `{"decision":"deny"}`.
 * **File permissions are not signed.** OMS hashes file content, not the executable bit.
 * **Only skill folders are covered.** Single-file commands such as `.claude/commands/*.md`, and instruction files such as `AGENTS.md` and `CLAUDE.md`, are not covered by signature verification.
-* **The built-in scanner is heuristic.** `skillseal scan` checks for a small set of obvious prompt-injection and risky shell/network patterns. It can miss harmful content and flag benign examples; do not treat it as a safety guarantee.
+* **The built-in scanner is heuristic.** `skillseal scan` checks for a small set of obvious prompt-injection and risky shell/network patterns, rated by destination. It can miss harmful content and flag benign examples; do not treat it as a safety guarantee. Threat intelligence only recognizes indicators that are already known. See [tuning and threat intelligence](ADMINISTRATION.md#tune-scan-results-and-add-threat-intelligence).
 * **Hooks are Preview in VS Code**, and the legacy Local harness is not supported.
 * **OpenClaw is not tested.** Copilot CLI and OpenCode were tested end to end (blocked with an unsigned skill, allowed with a signed one). Real NVIDIA-signed skills verify with their root certificate and fail after any edit.
 * **The cache is protected by normal file permissions** (`0600`). Someone who can write to your home folder can already change your agent config.
@@ -432,7 +433,8 @@ skillseal install    AGENT... [--scope project|user] [--project DIR] [--exe PATH
 skillseal uninstall  AGENT... [--scope project|user] [--project DIR]
 skillseal sign       DIR... (--scan CMD | --no-scan) [--method sigstore|key|certificate]
                      [--private-key PEM] [--signing-certificate PEM] [--certificate-chain PEM ...]
-skillseal scan       DIR... [--fail-on LOW|MEDIUM|HIGH]
+skillseal scan       DIR... [--fail-on LOW|MEDIUM|HIGH|CRITICAL] [--config JSON] [--ioc-feed FILE ...]
+                     [--threat-intel abusech] [--json] [--agentlens-url HTTPS_URL]
 skillseal verify     DIR... [--policy FILE] [--json] [--no-cache]
 skillseal digest     DIR...             # content identifiers for revoked_skills
 skillseal hook       AGENT [EVENT]      # called by the agent, reads the hook JSON on stdin

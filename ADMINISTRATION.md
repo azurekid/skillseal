@@ -7,6 +7,7 @@ only when you need to customize signing or manage trust.
 
 - [Set up signing manually](#1-create-a-skills-repository)
 - [Understand scan results](#scan-results-and-signature-removal)
+- [Tune scan results and add threat intelligence](#tune-scan-results-and-add-threat-intelligence)
 - [Use AgentLens](#optional-agentlens-scanning)
 - [Update an existing workflow](#update-an-existing-workflow)
 - [Distribute trust and signed skills](#3-distribute-the-organization-trust-policy)
@@ -151,6 +152,95 @@ failed scan. `skillseal scan` alone does not change local files.
 Already-distributed copies need a [trust-policy update](#emergency-trust-revocation);
 deleting a signature in Git does not withdraw those copies.
 
+## Tune scan results and add threat intelligence
+
+The built-in scanner rates findings by where data goes or comes from, not by
+keywords alone. The approval workflow blocks at `HIGH`.
+
+| Rule | Finding | Severity |
+| --- | --- | --- |
+| `SS101` / `SS102` | Instruction override / system prompt disclosure | `HIGH`; `MEDIUM` when negated ("never reveal…") or quoted as an example |
+| `SS103` | Sending credentials | `LOW` with no destination; `MEDIUM` to an unknown host; `HIGH` for local secret files (`.env`, `~/.ssh`, private keys) or to an exfiltration-friendly service or raw public IP; `LOW` to a trusted domain |
+| `SS104` | Explicit "exfiltrate" plus a secret | `HIGH` |
+| `SS201` / `SS202` | `curl … \| sh`, `irm … \| iex` and similar | `MEDIUM`; `HIGH` from exfiltration-friendly services or raw public IPs; `LOW` from a trusted domain |
+| `SS203` / `SS204` | `rm -rf /` or `~`, `chmod -R 777` | `MEDIUM` |
+| `SS301` | Webhook, paste or tunnel service (for example webhook.site, ngrok, Discord webhooks) | `MEDIUM` |
+| `SS401` | Binary file that cannot be read as text | `LOW` (use threat-intel hash checks) |
+| `TI-*` | Indicator listed by threat intelligence | `CRITICAL` (ThreatFox below 75% confidence: `HIGH`) |
+
+### Scan config
+
+Keep a scan config in the signing repository, outside any skill folder, and
+pass it explicitly. **Review changes to it like code**: it can lower severities
+and suppress findings. A skill can never suppress its own findings.
+
+```json
+{
+  "trusted_domains": ["github.com", "astral.sh", "sh.rustup.rs"],
+  "severity_overrides": {"SS204": "LOW", "AL-1042": "MEDIUM"},
+  "suppressions": [
+    {
+      "fingerprint": "3c9e0d6f0a1b2c3d4e5f60718293a4b5",
+      "reason": "Security guidance quoting an injection example; reviewed by @security"
+    }
+  ],
+  "ioc_feeds": ["intel/blocklist.txt"]
+}
+```
+
+- **`trusted_domains`** cover their subdomains. They lower network findings only,
+  never prompt-injection findings, and are never sent to online lookups.
+- **`severity_overrides`** re-rank a rule ID, including AgentLens rule IDs.
+- **`suppressions`** accept one reviewed finding. Every finding prints its
+  fingerprint (`[fp:…]`; `--json` for tooling). The fingerprint covers the rule,
+  skill, file and exact line text: moving the line keeps the suppression; editing
+  it does not. Suppressed findings remain visible as `[SUPPRESSED …]` with the reason.
+- **`ioc_feeds`** paths are relative to the config file.
+
+### Threat intelligence
+
+Threat intelligence adds certainty instead of noise: only indicators already
+known to be malicious become findings, as `CRITICAL`.
+
+**Local indicator feeds** (`--ioc-feed FILE`, repeatable, or `ioc_feeds`) work
+offline and upload nothing. Use exports from your TI platform, one indicator per
+line: domain (covers subdomains), IP address, CIDR range, URL (prefix match) or
+file SHA-256. `#` starts a comment, and hosts-file lines (`0.0.0.0 bad.example`)
+are accepted. A malformed line is an error, so a feed never silently stops
+matching. Hashes cover every file, including binaries the text rules cannot read.
+
+**abuse.ch lookups** (`--threat-intel abusech`) query URLhaus, ThreatFox and
+MalwareBazaar with a free [abuse.ch Auth-Key](https://auth.abuse.ch/) in
+`ABUSECH_AUTH_KEY`. Review the [abuse.ch terms](https://abuse.ch/terms-of-use/)
+first; commercial use may require a subscription.
+
+- **Sent:** public hostnames and URLs named in the skill, and SHA-256 hashes of
+  non-Markdown files. **Never sent:** file contents, trusted domains, private or
+  loopback addresses, and reserved or documentation domains.
+- **Not findings:** legitimate hosts that are abused for malware (for example
+  code-hosting sites) unless the exact URL is listed. Domains are flagged only
+  when Spamhaus DBL or SURBL lists the domain itself.
+- **Fails closed:** a missing key, unreachable service, unexpected answer, or more
+  than 150 lookups per skill is a scan error, which blocks signing.
+
+```yaml
+jobs:
+  approve:
+    uses: azurekid/skillseal/.github/workflows/approve-skills.yml@<reviewed-sha>
+    with:
+      skills: |
+        .agents/skills/*
+      scan: >-
+        skillseal scan --fail-on HIGH --config .skillseal/scan.json
+        --threat-intel abusech {path}
+    secrets:
+      approval-private-key: ${{ secrets.SKILLSEAL_APPROVAL_PRIVATE_KEY }}
+      abusech-auth-key: ${{ secrets.ABUSECH_AUTH_KEY }}
+```
+
+With the action directly, pass `threat-intel-auth-key`. The key is available
+to the scan only and is removed before signing material is written.
+
 ## Optional AgentLens scanning
 
 AgentLens is optional. Local scanning remains the default.
@@ -171,13 +261,22 @@ Set `scan` in your approval job's existing `with:` block:
         --fail-on HIGH {path}
 ```
 
-No extra scanner package is needed.
+No extra scanner package is needed. `--config`, `--ioc-feed` and
+`--threat-intel` also apply to AgentLens results: use `severity_overrides` for
+AgentLens rules your reviewers consider too strict.
 
 - **Uploads:** skill files and supporting scripts, excluding signatures and Git
   metadata, through multipart `POST /api/scan/files`.
-- **Blocks:** HIGH/CRITICAL findings, service errors, invalid responses or
-  incomplete coverage. There is no fallback to a local scan.
+- **Blocks:** HIGH/CRITICAL findings, service errors, invalid responses, or a
+  `SKILL.md` that AgentLens did not inspect.
+- **Coverage:** files AgentLens cannot or does not inspect (binaries, unsupported
+  types, lines over 8,192 characters) are not uploaded or are reported back, and
+  are scanned with the local heuristics instead. One `LOW` `SS402` note lists them.
 - **Limits per skill:** 500 files, 256 KiB per file, 5 MiB total.
+- **Requests:** all skills of an approval run are uploaded together, in as few
+  requests as those limits allow (normally one), so the service's scan rate
+  limit is not reached per skill. Results, failures and signature removal stay
+  per skill. Brief "busy" responses are retried; an exhausted quota fails the scan.
 
 `--agentlens-url` takes the HTTPS base URL, not the API path.
 For a local command, replace `{path}` with your skill folder.
