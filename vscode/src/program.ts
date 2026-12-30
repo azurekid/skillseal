@@ -28,6 +28,9 @@ export function contains(folder: string, file: string): boolean {
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
+/** The same file? VS Code writes `c:\\` where other programs write `C:\\`; relative() knows that Windows ignores case. */
+export function same(a: string, b: string, p: path.PlatformPath = path): boolean { return p.relative(a, b) === ''; }
+
 /** `avoid`: the open folders. A program inside one of them is never started. */
 export function find(setting: string, avoid: string[]): string {
   const real = (f: string) => { try { return fs.realpathSync(f); } catch { return f; } };

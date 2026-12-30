@@ -48,6 +48,7 @@ A scanner gives you an opinion, once. **Skillseal remembers your decision and ch
 - **No surprise MCP servers.** See the exact command or address, which settings it gets, and what to watch out for. Then approve it, or don't.
 - **No silent changes.** You approve one exact version. If a single character changes, you are asked again.
 - **Warnings you can understand.** "Tells the agent to ignore its own instructions, line 8", instead of a score. Hidden characters are made visible.
+- **No approving on autopilot.** You read a skill before you can approve it, and answer every warning. Serious findings cannot be approved at all.
 - **One check for all your agents.** Set up once. It works in the terminal and in VS Code, for every project you open.
 - **Private.** Checks run on your computer. Your skills are not uploaded, unless you choose to use AgentLens scanning.
 - **Ready for teams.** One person approves, everyone can verify. Uses the open [OpenSSF Model Signing](https://github.com/sigstore/model-transparency) format.
@@ -98,10 +99,12 @@ Nothing is blocked yet.
 
 ### 3. Review your skills
 
-Read each skill, with suspicious lines marked. Approve it or remove it. In the terminal it looks
-like this:
+Open each skill, with suspicious lines marked. Then approve or decline it. For every warning you see
+the line, what can go wrong, and one question: did you expect this?
 
-![The skill commit-messages is different from the approved version: SKILL.md changed. Options: read the files, approve this exact version, skip or remove.](docs/images/changed.png)
+![The question "Downloads a program and runs it immediately. Did you expect this?" with the line from the skill and what can go wrong. "I Am Not Sure" is selected.](docs/images/vscode-warning.png)
+
+No VS Code? The terminal asks the same questions.
 
 MCP servers come next. You see what each one runs or connects to. Passwords stay hidden.
 
@@ -171,6 +174,8 @@ Decide together which skills are allowed, and let every laptop check it.
 - Review skills in a pull request. After the merge, a [GitHub workflow](APPROVAL.md) scans and signs
   them. A private repository is enough.
 - Share one public setup file. Your private key is never in it.
+- Choose whether people may also approve skills for their own computer, or
+  [only your team](ADMINISTRATION.md#let-only-the-organization-approve-skills).
 - [Withdraw an approval](APPROVAL.md#emergency-trust-revocation) when a skill turns out to be bad.
 - Use [managed hooks](ADMINISTRATION.md#hooks-that-users-cannot-switch-off) that users and projects
   cannot switch off.

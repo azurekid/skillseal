@@ -37,6 +37,8 @@ Enter your name, a project name or a team name when prompted, then confirm.
 Setup creates a signing workflow, a signed welcome skill and `skillseal-team.zip`.
 The package is saved outside the repository, under
 `~/.skillseal/exports/OWNER/REPO/`; setup prints the full path and command to use.
+Should people only use skills that this repository approved? Add `--no-personal-approvals`
+([what it does](ADMINISTRATION.md#let-only-the-organization-approve-skills)).
 It also saves a private-key backup outside the repository and prints its location.
 
 **Keep the private-key backup safe. Never commit or share it.**

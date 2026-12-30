@@ -156,6 +156,45 @@ def test_joining_again_keeps_your_mcp_decisions(bundle, tmp_path):
     assert json.loads(target.read_text()) == raw
 
 
+@pytest.fixture
+def strict(bundle, tmp_path):
+    """The same team's package, made with --no-personal-approvals."""
+    path = tmp_path / "strict.zip"
+    with zipfile.ZipFile(bundle) as old, zipfile.ZipFile(path, "w") as new:
+        for name in old.namelist():
+            content = old.read(name)
+            new.writestr(name, setup._json({**json.loads(content), "allow_personal_approvals": False}) if name == "policy.json" else content)
+    return path
+
+
+def test_team_package_can_forbid_personal_approvals(strict, tmp_path, capsys):
+    from skillseal import menu
+
+    assert join(strict, tmp_path) == 0
+    assert "Only your organization approves skills" in capsys.readouterr().out
+    assert not load_policy().allow_personal_approvals
+    with pytest.raises(setup.SetupError, match="personal key is not allowed"):
+        menu._key_files(tmp_path)
+
+
+def test_a_newer_team_package_can_change_that(bundle, strict, tmp_path, capsys):
+    from skillseal import menu
+
+    work = tmp_path / "work"
+    work.mkdir()
+    assert join(bundle, tmp_path) == 0
+    files, private = menu._key_files(work)
+    private.parent.mkdir(parents=True)
+    setup._apply(files)
+    assert join(bundle, tmp_path) == 0  # keeps the personal key
+    assert [s.name for s in load_policy().signers] == ["Contoso", setup.PERSONAL_KEY]
+    assert join(strict, tmp_path) == 0
+    assert "personal key need approval from your organization" in capsys.readouterr().out
+    assert [s.name for s in load_policy().signers] == ["Contoso"] and not load_policy().allow_personal_approvals
+    assert join(bundle, tmp_path) == 0
+    assert load_policy().allow_personal_approvals
+
+
 def test_enforce_requires_approved_mcp_servers(bundle, tmp_path, keys, monkeypatch):
     monkeypatch.setattr(setup.shutil, "which", lambda _: "skillseal")
     sign_skill(make_skill(tmp_path / ".github/skills"), method="key", private_key=keys[0])
@@ -593,3 +632,30 @@ def test_reuse_rejects_public_key_file(tmp_path, keys):
 def test_private_key_option_only_for_organization(tmp_path, capsys):
     assert main(["setup", "--private-key", str(tmp_path / "key.pem")]) == 2
     assert "belong to setup organization" in capsys.readouterr().err
+
+
+def test_existing_team_can_renew_its_package(tmp_path, keys):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    workflow = repo / ".github/workflows/approve-skills.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("name: ours\n")
+
+    def prepare(name="Contoso", key=keys[0], **more):
+        return setup.organization(repo, name, "contoso/skills", "main", False, True, private_key=key, **more)
+
+    assert prepare() == 0
+    package = setup._team_bundle_path("contoso/skills")
+    before = {p: p.read_bytes() for p in repo.rglob("*") if p.is_file() and ".git" not in p.relative_to(repo).parts}
+    assert "allow_personal_approvals" not in setup.read_bundle(package)[2]
+    assert prepare(personal=False) == 0
+    assert setup.read_bundle(package)[2]["allow_personal_approvals"] is False
+    assert {p: p.read_bytes() for p in before} == before
+    assert len(list(package.parent.glob("*.backup-*"))) == 1
+    with pytest.raises(setup.SetupError, match="another key"):
+        prepare(name="Someone else")
+    other = tmp_path / "other"
+    other.mkdir()
+    with pytest.raises(setup.SetupError, match="already exists"):
+        prepare(key=make_key(other)[0])

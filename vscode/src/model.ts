@@ -10,12 +10,12 @@ export interface Status {
   mcp?: { checked: boolean; total: number; approved: number; waiting: { name: string; source: string; digest: string }[] };
   approver: 'you' | 'team' | 'organization' | 'nobody';
 }
-export interface Finding { file: string; line: number; severity: string; rule: string; text: string }
+export interface Finding { file: string; line: number; severity: string; rule: string; text: string; risk: string; code: string }
 export interface Review {
   path: string; name: string; description: string; why: string; problem: string | null; digest: string;
-  files: string[]; findings: Finding[]; can_approve: boolean; replaces_signature: boolean; in_project: boolean;
+  files: string[]; must_read: string[]; abilities: string[]; declined: boolean; findings: Finding[]; can_approve: boolean; replaces_signature: boolean; in_project: boolean;
 }
-export interface ServerFinding { severity: string; rule: string; text: string; place: string }
+export interface ServerFinding { severity: string; rule: string; text: string; risk: string; place: string }
 /** An MCP server that waits for approval. */
 export interface Server {
   name: string; source: string; line: number; kind: 'project' | 'user' | 'plugin'; agents: string[]; why: string; summary: string;
@@ -127,42 +127,63 @@ export function nextStep(s: Status): Step | undefined {
   }
 }
 
-export interface Question { message: string; detail: string; confirm: string }
+export interface Question { message: string; detail: string }
+
+/** Files the user has to open before approving, in the order of the program. */
+export function unread(skill: Review, opened: ReadonlySet<string>): string[] { return skill.must_read.filter(f => !opened.has(f)); }
+
+export interface Warning { rule: string; text: string; risk: string; places: { file?: string; line?: number; shown: string }[] }
+
+/** Every kind of warning once, with all its places. */
+export function warningsOf(item: Review | Server): Warning[] {
+  const found = new Map<string, Warning>();
+  for (const f of item.findings) {
+    const warning = found.get(f.rule) ?? { rule: f.rule, text: f.text, risk: f.risk, places: [] };
+    warning.places.push('file' in f ? { file: f.file, line: f.line, shown: `${printable(f.file)} line ${f.line}` + (f.code ? `:\n${f.code}` : '') } : { shown: f.place });
+    found.set(f.rule, warning);
+  }
+  return [...found.values()];
+}
+
+/** One warning at a time, so that a doubt about one of them is enough to stop. */
+export function warningQuestion(name: string, warning: Warning, number: number, total: number): Question {
+  const places = warning.places.map(p => p.shown).filter(Boolean);
+  return {
+    message: `${warning.text}. Did you expect this?`,
+    detail: [
+      `${name}, warning ${number} of ${total}`,
+      ...(places.length ? [places.slice(0, 3).join('\n') + (places.length > 3 ? `\nand ${places.length - 3} more places` : '')] : []),
+      `What can go wrong: ${warning.risk}`,
+      'Continue only if you know why this is needed and you trust the maker.',
+    ].join('\n\n'),
+  };
+}
 
 /** The last question before an approval. `opened` holds the files the user has looked at in this version. */
 export function approvalQuestion(skill: Review, approver: Status['approver'], opened: ReadonlySet<string>): Question {
   const lines = [skill.why + '.'];
-  const warnings = [...new Set(skill.findings.map(f => f.text))];
-  if (warnings.length) { lines.push('Warnings:\n' + warnings.map(w => `• ${w}`).join('\n')); }
-  const unread = skill.files.filter(f => !opened.has(f)).map(printable);
-  if (unread.length) {
-    lines.push('You have not opened:\n' + unread.slice(0, 5).map(f => `• ${f}`).join('\n') + (unread.length > 5 ? `\n• and ${unread.length - 5} more` : ''));
+  lines.push('Your agent will follow this skill with access to your files and accounts.'
+    + (skill.abilities.length ? '\n\nWhat is in it:\n' + skill.abilities.map(a => `• ${a}`).join('\n') : ''));
+  const rest = skill.files.filter(f => !opened.has(f)).map(printable);
+  if (rest.length) {
+    lines.push('You have not opened:\n' + rest.slice(0, 5).map(f => `• ${f}`).join('\n') + (rest.length > 5 ? `\n• and ${rest.length - 5} more` : ''));
   }
   if (skill.replaces_signature) { lines.push('This replaces the signature that came with the skill.'); }
   if (approver === 'team') { lines.push('Your team approves skills. This creates a personal approval key that counts on this computer only.'); }
-  lines.push('Your approval is for this exact version. Any change needs a new approval.');
-  return {
-    message: warnings.length ? `Approve ${skill.name} despite the warnings?` : `Approve ${skill.name}?`,
-    detail: lines.join('\n\n'),
-    confirm: approver === 'team' ? 'Create Key and Approve' : warnings.length ? 'Approve Anyway' : 'Approve',
-  };
+  lines.push('Skillseal recognizes known tricks only. Only approve it if you understand what it does. Any change needs a new approval.');
+  return { message: `Approve ${skill.name}?`, detail: lines.join('\n\n') };
 }
 
 export function serverQuestion(server: Server): Question {
-  const warnings = [...new Set(server.findings.map(f => f.text + (f.place ? ` (${f.place})` : '')))];
   return {
-    message: warnings.length ? `Approve the MCP server ${server.name} despite the warnings?` : `Approve the MCP server ${server.name}?`,
+    message: `Approve the MCP server ${server.name}?`,
     detail: [
       server.why + '.',
       server.details.map(d => `${d.label}: ${d.value}`).join('\n'),
-      ...(warnings.length ? ['Warnings:\n' + warnings.map(w => `• ${w}`).join('\n')] : []),
       'Skillseal does not look at what the server does. Only approve it if you trust its maker. Any change here needs a new approval.',
     ].join('\n\n'),
-    confirm: warnings.length ? 'Approve Anyway' : 'Approve',
   };
 }
-
-export function clean(skills: Skill[]): Skill[] { return skills.filter(s => s.can_approve && !s.findings.length); }
 
 /** Items the user has not been told about yet; a changed version counts as new. */
 export function unseen<T>(items: T[], key: (item: T) => string, seen: Set<string>): T[] {

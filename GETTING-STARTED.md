@@ -17,7 +17,7 @@ click. Prefer pictures? The [user guide](USER-GUIDE.md) shows every step on scre
 2. **Press Enter to set up.** Skillseal finds your agents, shows what it will change and
    asks before it changes anything. Nothing is blocked yet.
 3. **Review your skills.** For each skill you see what it does and any warnings. Read it,
-   then approve it, skip it or remove it. After that, do the same for your MCP servers.
+   then approve it, skip it or decline it. After that, do the same for your MCP servers.
 4. **Turn on blocking.** Skillseal offers this when nothing is left to review.
 5. **Close and reopen your agent.**
 
@@ -195,10 +195,10 @@ This creates a personal approval key, connects the agents found on your computer
 starts in watch-only (audit) mode. Then choose **Review skills**. For each skill you can:
 
 - **Read the files**, with hidden characters made visible.
-- **Approve** this exact version. Any later change needs a new approval. With warnings, you
-  confirm twice. Skills with serious findings cannot be approved.
+- **Approve** this exact version, after you opened its important files. You answer each warning separately.
+  Any later change needs a new approval. Skills with serious findings cannot be approved.
 - **Skip for now.**
-- **Remove this skill.** It moves to `~/.skillseal/removed`; nothing is deleted.
+- **Decline** it. It moves to `~/.skillseal/removed`; nothing is deleted.
 
 When nothing is left to review, choose **Turn on blocking** and restart your agents.
 

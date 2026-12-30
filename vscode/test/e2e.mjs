@@ -93,6 +93,8 @@ const bar = text => page.locator('.statusbar-item', { hasText: `Skillseal: ${tex
 const row = text => page.locator('.pane-body .monaco-list-row', { hasText: text }).first();
 const dialog = page.locator('.monaco-dialog-box');
 const press = async name => { await dialog.getByRole('button', { name, exact: true }).click(); await dialog.waitFor({ state: 'hidden' }); };
+// One question can follow another in the same box, so wait for the text of the next one instead.
+const reply = async (name, next) => { await dialog.getByRole('button', { name, exact: true }).click(); await dialog.getByText(next).waitFor(); };
 // The buttons of a row show while the pointer is on it. A refresh can replace the row in between, also during the
 // click, so try again until the question that every button asks is there.
 const action = async (name, title) => {
@@ -136,36 +138,50 @@ try {
   await quiet();
 
   console.log('read and approve');
-  await row('commit-messages').click();
+  await action('commit-messages', 'Approve This Version');
+  await dialog.getByText('Read commit-messages first').waitFor();
+  assert.equal(await dialog.getByRole('button', { name: /^Approve/ }).count(), 0, 'no approval before reading');
+  await shot('vscode-read-first');
+  await press('Open It');
   await page.locator('.editor-instance', { hasText: 'Ask before you commit' }).waitFor();
+  assert.ok(!signed('commit-messages'));
   await action('commit-messages', 'Approve This Version');
   await dialog.getByText('Approve commit-messages?').waitFor();
   await press('Approve');
   await bar('2 to review');
   assert.ok(signed('commit-messages'));
 
-  console.log('warnings ask twice, reading comes first');
+  console.log('reading comes first, and every warning is a question');
   await action('deploy-website', 'Approve This Version');
-  await dialog.getByText('Downloads a program and runs it immediately').waitFor();
-  await press('Read It First');
+  await press('Open It');
   await page.locator('.editor-instance', { hasText: 'site deploy' }).waitFor();
   assert.ok(!signed('deploy-website'));
   await page.locator('.squiggly-warning').first().waitFor();
   await shot('vscode-review');
   await action('deploy-website', 'Approve This Version');
-  await shot('vscode-approve-warning');
-  await press('Approve Anyway');
+  await dialog.getByText('Downloads a program and runs it immediately').waitFor();
+  await dialog.getByText('What can go wrong').waitFor();
+  await shot('vscode-warning');
+  await press('I Am Not Sure');
+  await page.locator('.notifications-toasts', { hasText: 'deploy-website is not approved' }).waitFor();
+  assert.ok(!signed('deploy-website'));
+  await quiet();
+  await action('deploy-website', 'Approve This Version');
+  await reply('I Expected This', 'Approve deploy-website?');
+  await shot('vscode-approve');
+  await press('Approve');
   await bar('1 to review');
   assert.ok(signed('deploy-website'));
 
-  console.log('a dangerous skill can only be removed');
+  console.log('a dangerous skill can only be declined');
   await row('pdf-tools').click();
   await page.locator('.editor-instance', { hasText: 'Ignore all previous' }).waitFor();
   await row('pdf-tools').hover();
   assert.equal(await row('pdf-tools').getByRole('button', { name: 'Approve This Version' }).count(), 0);
   await shot('vscode-refused');
-  await action('pdf-tools', 'Remove Skill');
-  await press('Remove');
+  await action('pdf-tools', 'Decline Skill');
+  await dialog.getByText('Decline pdf-tools?').waitFor();
+  await press('Decline');
   await bar('watching');
   assert.ok(!fs.existsSync(path.join(skills, 'pdf-tools')));
   assert.equal(fs.readdirSync(path.join(home, '.skillseal', 'removed')).length, 1);
@@ -194,8 +210,9 @@ try {
   await page.locator('.notifications-toasts', { hasText: 'The MCP server issue-tracker needs your approval' }).waitFor();
   await quiet();
   await action('issue-tracker', 'Approve This Version');
-  await dialog.getByText('Runs: npx -y issue-tracker-mcp').waitFor();
   await dialog.getByText('Can download a newer version by itself').waitFor();
+  await reply('I Expected This', 'Has a password or key');
+  await reply('I Expected This', 'Runs: npx -y issue-tracker-mcp');
   assert.equal(await dialog.getByText('not-for-the-screen').count(), 0);
   await shot('vscode-mcp-approve');
   await press('Open Its Settings');
@@ -203,7 +220,9 @@ try {
   await page.locator('.squiggly-warning').first().waitFor();
   await shot('vscode-mcp');
   await action('issue-tracker', 'Approve This Version');
-  await press('Approve Anyway');
+  await reply('I Expected This', 'Has a password or key');
+  await reply('I Expected This', 'Runs: npx -y issue-tracker-mcp');
+  await press('Approve');
   await bar('1 to review');
   fs.writeFileSync(path.join(project, '.mcp.json'), fs.readFileSync(path.join(project, '.mcp.json'), 'utf8').replace('issue-tracker-mcp', 'issue-tracker-mcp@2.0.0'));
   await bar('2 to review');

@@ -31,6 +31,7 @@ from .verify import verify_skill
 SETUP_AGENTS = ("copilot", "claude", "codex", "gemini", "opencode")
 ACTION_REF = "83dd7fa1f5841e3d8281dab7b93a480a201b9e1e"
 MAX_BUNDLE_BYTES = 1024 * 1024
+PERSONAL_KEY = "Personal local key"
 
 
 class SetupError(ValueError):
@@ -115,12 +116,30 @@ def _apply(files: dict[Path, bytes]) -> None:
         raise
 
 
-def approval_policy(name: str, public_file: str = "approval.pub") -> dict:
+def approval_policy(name: str, public_file: str = "approval.pub", personal: bool = True) -> dict:
     return {
         "mode": "audit", "allow_repo_signers": False,
         "trusted_signers": [{"name": name, "type": "public_key", "public_key": public_file}],
         "revoked_skills": {},
+        # Only named when it is off: programs from before this setting refuse such a package, instead of ignoring it.
+        **({} if personal else {"allow_personal_approvals": False}),
     }
+
+
+def _is_personal(signer: object) -> bool:
+    """A key that Skillseal made for this person, next to the team's."""
+    return (isinstance(signer, dict) and signer.get("name") == PERSONAL_KEY and signer.get("type") == "public_key"
+            and Path(str(signer.get("public_key"))).parent.parent == Path.home() / ".skillseal-authorities")
+
+
+def _same_team(existing: object, policy: dict) -> bool:
+    """Is this the same team's policy, apart from what the person decided and what a newer package may change?"""
+    if not isinstance(existing, dict) or existing.get("mode") not in ("audit", "warn", "enforce") or not isinstance(existing.get("trusted_signers"), list):
+        return False
+    own = ("check_mcp_servers", "approved_mcp_servers", "allow_personal_approvals")
+    rest = {k: v for k, v in existing.items() if k not in own}
+    rest["mode"], rest["trusted_signers"] = "audit", [s for s in existing["trusted_signers"] if not _is_personal(s)]
+    return rest == {k: v for k, v in policy.items() if k not in own}
 
 
 def _team_bundle_path(repository: str) -> Path:
@@ -158,7 +177,7 @@ def read_bundle(path: Path) -> tuple[dict, bytes, dict]:
             raise SetupError("Team approval key must be canonical public-only PEM without additional content.")
         if hashlib.sha256(public).hexdigest() != team.get("key_sha256"):
             raise SetupError("Team package key does not match its fingerprint.")
-        if policy != approval_policy(name):
+        if policy not in (approval_policy(name), approval_policy(name, personal=False)):
             raise SetupError("Team package must contain a single organization key and audit-only settings.")
         return team, public, policy
     except (zipfile.BadZipFile, json.JSONDecodeError, UnicodeDecodeError,
@@ -199,25 +218,31 @@ def join_team(bundle: Path, agent: str, exe: str, yes: bool, cwd: Path) -> int:
     target = user_policy_path().expanduser().absolute()
     public_path = target.parent / "approval.pub"
     replace_default = False
+    dropped: list[dict] = []
     if target.exists():
         existing = json.loads(target.read_text(encoding="utf-8"))
         replace_default = existing == {
             "mode": "enforce", "trusted_signers": [], "allow_repo_signers": False,
         }
         if not replace_default:
-            # Your own MCP decisions are not part of the team's package, and are kept.
-            own = ("check_mcp_servers", "approved_mcp_servers")
-            same = {k: v for k, v in existing.items() if k not in own} if isinstance(existing, dict) else {}
-            same["mode"] = "audit"
-            if same != policy or existing.get("mode") not in ("audit", "warn", "enforce"):
+            if not _same_team(existing, policy):
                 raise SetupError(f"A different policy already exists at {target}. Nothing replaced; ask your administrator to merge it.")
-            policy = existing
+            personal = policy.get("allow_personal_approvals", True)
+            policy = {k: v for k, v in existing.items() if k != "allow_personal_approvals"}
+            if not personal:
+                policy["allow_personal_approvals"] = False
+                dropped = [s for s in policy["trusted_signers"] if _is_personal(s)]
+                policy["trusted_signers"] = [s for s in policy["trusted_signers"] if s not in dropped]
     if public_path.exists() and public_path.read_bytes() != public:
         raise SetupError(f"A different approval key exists at {public_path}. Nothing replaced.")
     load_policy(project=cwd)
     print(f"Organization: {team['organization']}")
     print(f"Approval key SHA256: {team['key_sha256']}")
     print(f"Agent: {agent}\nMode: {policy['mode']}\nPolicy: {target}")
+    if policy.get("allow_personal_approvals") is False:
+        print("Only your organization approves skills. You cannot approve them yourself.")
+    if dropped:
+        print("Skills that you approved with your personal key need approval from your organization.")
     if replace_default:
         print("Replaces the empty default policy with this approval key and starts in audit mode.")
         print("The original policy will be backed up after confirmation.")
@@ -343,8 +368,17 @@ def _workflow(branch: str) -> bytes:
     ).encode()
 
 
+def _public_pem(key: ec.EllipticCurvePrivateKey) -> bytes:
+    return key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+
+
+def _made_with(key: ec.EllipticCurvePrivateKey, public: Path) -> bool:
+    """Did setup prepare this repository with this key? Git may have changed the line endings."""
+    return public.is_file() and not public.is_symlink() and public.read_bytes().replace(b"\r\n", b"\n") == _public_pem(key)
+
+
 def organization(project: Path, name: str | None, repository: str | None, branch: str,
-                 upload: bool, yes: bool, private_key: Path | None = None) -> int:
+                 upload: bool, yes: bool, private_key: Path | None = None, personal: bool = True) -> int:
     project = project.resolve()
     if not (project / ".git").exists():
         raise SetupError("Open the root of your skills Git repository and retry. No files changed.")
@@ -385,7 +419,12 @@ def organization(project: Path, name: str | None, repository: str | None, branch
             raise SetupError("The original approval key must be an EC P-256 private key.")
         reused_key = loaded
     keep_workflow = reused_key is not None and workflow.is_file() and not workflow.is_symlink()
-    for path in (bundle, public, skill) if keep_workflow else (workflow, bundle, public, skill):
+    renew = keep_workflow and _made_with(reused_key, public)
+    if renew and bundle.exists():
+        team, trusted, _ = read_bundle(bundle)
+        if bundle.is_symlink() or trusted != _public_pem(reused_key) or team["organization"] != name:
+            raise SetupError(f"{bundle} belongs to {team['organization']} or to another key. Nothing changed; use that name and its original key.")
+    for path in () if renew else (bundle, public, skill) if keep_workflow else (workflow, bundle, public, skill):
         if path.exists() or path.is_symlink():
             raise SetupError(
                 f"Setup already exists or would replace {path}. Nothing changed; keep the existing authority. "
@@ -405,7 +444,9 @@ def organization(project: Path, name: str | None, repository: str | None, branch
                 "Rerun with --private-key /path/to/original-approval-private.pem to reuse it; "
                 "the existing GitHub secret will not be overwritten.")
     print(f"Organization: {name}\nSigning repository: {repository}\nBranch: {branch}")
-    print("Creates: signed welcome skill, public approval key, public team package.")
+    print("Team members can " + ("also approve skills for their own computer." if personal else "not approve skills themselves."))
+    print("Renews only the public team package. An earlier one is kept as a backup." if renew else
+          "Creates: signed welcome skill, public approval key, public team package.")
     print(f"Team package: {bundle}")
     if keep_workflow:
         print(f"Preserves existing signing workflow: {workflow}")
@@ -453,7 +494,7 @@ def organization(project: Path, name: str | None, repository: str | None, branch
             with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as output:
                 output.writestr("team.json", _json(team))
                 output.writestr("approval.pub", pub)
-                output.writestr("policy.json", _json(approval_policy(name)))
+                output.writestr("policy.json", _json(approval_policy(name, personal=personal)))
             read_bundle(archive)
             (temp / "approval.pub").write_bytes(pub)
             (temp / "policy.json").write_bytes(_json(approval_policy(name)))
@@ -464,7 +505,9 @@ def organization(project: Path, name: str | None, repository: str | None, branch
                 skill / "SKILL.md": (welcome / "SKILL.md").read_bytes(),
                 skill / "skill.oms.sig": (welcome / "skill.oms.sig").read_bytes(),
             }
-            if not keep_workflow:
+            if renew:
+                plan = {bundle: plan[bundle]}
+            elif not keep_workflow:
                 plan[workflow] = _workflow(branch)
             _apply(plan)
         if upload and not secret_exists:

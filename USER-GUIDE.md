@@ -38,14 +38,19 @@ nothing else to download.
 
    ![The question "Protect Claude Code and GitHub Copilot?" with a list of what will change.](docs/images/vscode-confirm-setup.png)
 
-3. Click a skill to read it. Suspicious lines are underlined. Approve it with ✓ or remove it with
-   the trash can.
+3. Click a skill to read it. Suspicious lines are underlined. Then approve it with ✓, or decline it with
+   the button next to that. You can only approve a skill after you opened its important files.
 
    ![A skill with an underlined warning in the editor, and the skills to review on the left.](docs/images/vscode-review.png)
 
+   Is there a warning? Then you see the line and what can go wrong. Choose **I Expected This** only if
+   you know why the skill needs it. With **I Am Not Sure**, nothing is approved.
+
+   ![The question "Downloads a program and runs it immediately. Did you expect this?" with the line from the skill and what can go wrong. "I Am Not Sure" is selected.](docs/images/vscode-warning.png)
+
 4. Do the same for MCP servers. You see what each one runs or connects to before you approve it.
 
-   ![The question "Approve the MCP server issue-tracker despite the warnings?" with its command, a hidden key and two warnings.](docs/images/vscode-mcp-approve.png)
+   ![The question "Approve the MCP server issue-tracker?" with its command and a hidden key. "Open Its Settings" is selected.](docs/images/vscode-mcp-approve.png)
 
 5. When nothing is left to review, choose **Turn on blocking**.
 
@@ -109,35 +114,43 @@ To open Skillseal again, open a terminal in your project folder and type `skills
 Skillseal is only watching now. Nothing is blocked yet. Choose **Review skills** to go
 through them one at a time.
 
-![Review of the skill commit-messages: "New: you have not approved this skill" and "No warnings found". Options: read the files, approve, skip, remove, stop.](docs/images/review.png)
+![Review of the skill commit-messages: "New: you have not approved this skill" and "No warnings found". It must be read before it can be approved. Options: read the files, skip, decline, stop.](docs/images/review.png)
 
 Start with **Read the files** and choose a file to see its text. Hidden characters are
 made visible.
 
 ![The text of SKILL.md on screen, with instructions for writing commit messages.](docs/images/read-file.png)
 
-Ask yourself: *does this do what I expect, and nothing else?* Then press Esc and choose:
+Under **What is in it** you see what Skillseal found, such as programs, commands and internet addresses.
+**Approve** appears after you opened the important files: the instructions, any programs, and everything
+with a finding. After a change, you only need the instructions and what changed.
+
+Ask yourself: *does this do what I expect, and nothing else?* Then choose:
 
 | Choice | When |
 | --- | --- |
-| **Approve** | You read it and trust it. Your approval is for this exact version. |
-| **Skip for now** | You are not sure yet. |
-| **Remove this skill** | You don't want it. It moves to the folder `.skillseal/removed` in your home folder, so you can still get it back. |
+| **Approve** | You read it, understand it and trust its maker. Your approval is for this exact version. |
+| **Skip for now** | You are not sure yet. Ask someone who knows. |
+| **Decline** | You don't want it. Your agents can no longer use it. It moves to the folder `.skillseal/removed` in your home folder, so you can still get it back. If the same version returns, Skillseal tells you that you declined it. |
 
 ### When you see a warning
 
 ![Review of the skill deploy-website with the warning "Downloads a program and runs it immediately, SKILL.md line 10".](docs/images/warning.png)
 
-A warning is not always bad: some good skills download a tool. Read the line that is
-mentioned. If you still want to approve the skill, Skillseal asks you to confirm.
+A warning is not always bad: some good skills download a tool. If you choose **Approve**, Skillseal asks
+about every warning separately. You see the line and what can go wrong.
+
+![The question "Did you expect this, and do you trust the maker?" with the line that downloads a program. "No, or I am not sure" is selected.](docs/images/warning-question.png)
+
+If you are not sure about one of them, the skill is not approved.
 
 ### When Skillseal refuses
 
 ![Review of the skill pdf-tools: "Tells the agent to ignore its own instructions" and "Skillseal will not approve this". There is no option to approve.](docs/images/refused.png)
 
 This skill promises PDF tools, but tells the agent to ignore its instructions and to hide
-that from you. You cannot approve a skill with a finding this serious. Choose **Remove this
-skill**, or ask its maker for a fixed version.
+that from you. You cannot approve a skill with a finding this serious. Choose **Decline**,
+or ask its maker for a fixed version.
 
 > **No warnings does not mean safe.** The check recognizes known tricks. Only you know what
 > a skill should do.
@@ -227,6 +240,11 @@ settings stay.
 ## Questions
 
 **Are my files uploaded?** No. Reviewing and approving happen on your computer.
+
+**Why can't I approve a skill?** It has a serious finding, you have not opened its important files yet, or
+your organization decides which skills are approved. The screen tells you which.
+
+**Can I approve all skills at once?** No. You would approve something that you have not seen.
 
 **Do I have to approve a skill again after an update?** Yes. An approval is only for the
 version you reviewed.

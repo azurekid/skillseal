@@ -581,6 +581,16 @@ TEXTS = {
     "SS607": "Its program or address depends on a setting that can change after you approve it",
     "SS608": "Is a package that Skillseal cannot look into",
 }
+RISKS = {
+    "SS601": "The maker, or someone who breaks in there, can send you a different program tomorrow without a new question.",
+    "SS602": "Others on the network can read and change what your agent sends and receives.",
+    "SS603": "Everyone who gets this project also gets the password or key.",
+    "SS604": "Another program than the one you see here can be started.",
+    "SS605": "What really runs can be different from what it looks like.",
+    "SS606": "Your agent can change or send things with these tools before you notice.",
+    "SS607": "Someone who changes that setting decides which program or service your agent uses.",
+    "SS608": "You approve a program that nobody looked at.",
+}
 _LOADERS = {"node_options", "ld_preload", "ld_library_path", "dyld_insert_libraries", "dyld_library_path", "pythonpath",
             "pythonstartup", "bash_env", "path", "npm_config_registry", "pip_index_url", "uv_index_url", "uv_default_index"}
 _SHELLS = {"sh", "bash", "zsh", "dash", "fish", "powershell", "pwsh"}

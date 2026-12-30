@@ -18,10 +18,10 @@ from . import SIGNATURE_FILE, mcp, policy as policies, status as state, ui
 from .cli import _default_exe, _print_result, main
 from .discover import AGENTS, discover, project_chain
 from .doctor import FAIL, diagnose
-from .review import Review, look_at
+from .review import PLAIN, RISKS, UNKNOWN_RISK, Review, look_at, remember
 from .text import printable
 from .scan import ScanError, scan_exceeds_threshold, scan_skill
-from .setup import SetupError, _answer, _apply, _confirm, _hook_plan, _json, approval_policy, join_team
+from .setup import PERSONAL_KEY, SetupError, _answer, _apply, _confirm, _hook_plan, _json, approval_policy, join_team
 from .sign import SignError, content_digest, remove_signature, sign_skill
 from .verify import Result, verify_skill
 
@@ -114,9 +114,11 @@ def _key_files(project: Path, skill: Path | None = None) -> tuple[dict[Path, byt
         raise SetupError("CA-issued certificates or Sigstore are required. A personal raw key cannot be used.")
     if policies.system_policy_path().exists():
         raise SetupError("This machine has a managed system policy. Ask its administrator to authorize a signer.")
+    if not effective.allow_personal_approvals:
+        raise SetupError("Your organization approves skills. A personal key is not allowed. Ask your administrator.")
     target = policies.user_policy_path().expanduser().absolute()
     raw = (json.loads(target.read_text(encoding="utf-8")) if target.exists()
-           else {**approval_policy("Personal local key"), "check_mcp_servers": True})
+           else {**approval_policy(PERSONAL_KEY), "check_mcp_servers": True})
     authority = Path.home() / ".skillseal-authorities" / uuid.uuid4().hex
     if authority.resolve().is_relative_to(project_chain(project)[-1]) or (
         skill is not None and authority.resolve().is_relative_to(skill)
@@ -126,7 +128,7 @@ def _key_files(project: Path, skill: Path | None = None) -> tuple[dict[Path, byt
     key = ec.generate_private_key(ec.SECP256R1())
     public = key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
     raw["trusted_signers"] = [*(raw.get("trusted_signers", []) if target.exists() else []),
-                              {"name": "Personal local key", "type": "public_key", "public_key": str(public_path)}]
+                              {"name": PERSONAL_KEY, "type": "public_key", "public_key": str(public_path)}]
     return {
         private_path: key.private_bytes(
             serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
@@ -386,7 +388,7 @@ def _set_up(now: state.Status) -> object:
         return _BACK
     if who == 2:
         ui.say("This prepares a repository that checks and approves skills for your team.")
-        return main(["setup", "organization", "--project", str(_project())])
+        return _organization(_project())
     agents = [a.name for a in now.agents]
     if not agents:
         picked = _pick_agents(now)
@@ -499,26 +501,7 @@ def _review(now: state.Status) -> object:
     waiting = sorted(now.waiting, key=lambda r: (not state.in_project(r.path, now.project), r.path.casefold()))
     ui.say(f"Checking {_count(len(waiting), 'skill')} on this computer. Nothing is uploaded or run.", "dim")
     reviews = [look_at(result) for result in waiting]
-    clean = [r for r in reviews if r.can_approve and not r.warnings]
     can_sign = _can_approve(now)
-    if can_sign and len(clean) > 1:
-        ui.heading(f"{len(clean)} of {len(reviews)} skills have no warnings")
-        for review in clean[:15]:
-            ui.line("", printable(review.name), _short(review.path))
-        if len(clean) > 15:
-            ui.line("", f"and {len(clean) - 15} more")
-        ui.say("No warnings does not mean safe. Only approve skills from a source you trust.", "dim")
-        picked = ui.select("How do you want to review?", [
-            ui.Option("One by one", "recommended"),
-            ui.Option(f"Approve these {len(clean)} together", "I know where they come from"),
-        ])
-        if picked is None:
-            return _BACK
-        if picked == 1:
-            key = _approval_key(now)
-            for review in clean:
-                _approve(review, key, now.project)
-            reviews = [r for r in reviews if r not in clean]
     note = ""
     for number, review in enumerate(reviews, start=1):
         done = _review_one(review, f"Skill {number} of {len(reviews)}", now, can_sign, note)
@@ -536,7 +519,7 @@ def _review(now: state.Status) -> object:
 
 def _review_one(review: Review, title: str, now: state.Status, can_sign: bool, note: str = "") -> str | None:
     """Show one skill until it is dealt with. Returns what was done, or None to stop."""
-    has_read = False
+    read: set[str] = set()
     while True:
         ui.clear()
         if note:
@@ -556,35 +539,51 @@ def _review_one(review: Review, title: str, now: state.Status, can_sign: bool, n
             ui.line("", f"{_count(review.notes, 'smaller remark')}", "run skillseal scan to see all")
         if review.can_approve and not review.warnings:
             ui.line("ok", "No warnings found", "still read it: a check cannot know what you want")
+        if review.abilities and review.can_approve:
+            ui.console().print()
+            ui.say("  What is in it:")
+            for ability in review.abilities:
+                ui.line("", ability)
+        unread = [f for f in review.must_read if f not in read]
         options = [ui.Option("Read the files")]
-        if review.can_approve and can_sign:
-            options.append(ui.Option("Approve", "this exact version"))
-        elif review.can_approve:
-            ui.line("", "Your team approves skills. Ask them, or approve it for this computer only.")
-            options.append(ui.Option("Approve for this computer only", "creates a personal approval key"))
+        if unread or not review.can_approve or not can_sign:
+            ui.console().print()
+        if not review.can_approve:
+            ui.line("", "Skillseal will not approve this. Decline it, or ask its maker for a fixed version.")
+        elif not can_sign and _only_organization(now):
+            ui.line("", "Your organization approves skills. Ask your administrator.")
         else:
-            ui.line("", "Skillseal will not approve this. Remove it, or ask its maker for a fixed version.")
-        options += [ui.Option("Skip for now"), ui.Option("Remove this skill", "moves it to a safe place")]
-        # Reading comes first; after that, approving is the likely next step.
-        ready = has_read and review.can_approve and not review.warnings
-        picked = ui.select("", options, default=1 if ready else 0, back="Stop reviewing")
+            if not can_sign:
+                ui.line("", "Your team approves skills. Ask them, or approve it for this computer only.")
+            if unread:
+                ui.line("", "Read this before you can approve it: " + printable(", ".join(unread), 300))
+            else:
+                options.append(ui.Option("Approve", "this exact version") if can_sign else
+                               ui.Option("Approve for this computer only", "creates a personal approval key"))
+        options += [ui.Option("Skip for now"), ui.Option("Decline", "takes it away from your agents")]
+        # Reading comes first. After that nothing is suggested: pressing Enter never approves.
+        ready = review.can_approve and not unread
+        picked = ui.select("", options, default=next(i for i, o in enumerate(options) if o.label == "Skip for now") if ready else 0,
+                           back="Stop reviewing")
         if picked is None:
             return None
         label = options[picked].label
         if label == "Skip for now":
             return ""
-        if label == "Remove this skill":
-            if not ui.confirm(f"Take {printable(review.name)} away from your agents?", "Yes, remove it"):
+        if label == "Decline":
+            if not ui.confirm(f"Take {printable(review.name)} away from your agents?", "Yes, decline it"):
                 continue
-            moved = _put_aside(review.path)
-            return f"Removed {review.name}. It is now in {_short(moved)}"
+            return f"Declined {review.name}. It is now in {_short(_decline(review))}"
         if label == "Read the files":
-            _read(review)
-            has_read, note = True, ""
+            _read(review, read)
+            note = ""
             continue
         if review.replaces_signature:
             ui.say(f"This replaces the signature that came with the skill ({SIGNATURE_FILE}).")
-        if review.warnings and not ui.confirm("Approve it despite the warnings above?", "Yes, I have read the files"):
+        warnings = [(f.rule, PLAIN.get(f.rule, printable(f.description, 200)), RISKS.get(f.rule, UNKNOWN_RISK), f"{review.place(f)} line {f.line}",
+                     next(iter(review.text(review.place(f))[f.line - 1:f.line]), "")) for f in review.warnings]
+        accepted = _answer_warnings(warnings)
+        if review.not_ready(read, accepted):
             continue
         try:
             _approve(review, _approval_key(now), now.project)
@@ -595,14 +594,45 @@ def _review_one(review: Review, title: str, now: state.Status, can_sign: bool, n
         return f"Approved {review.name}"
 
 
-def _read(review: Review) -> None:
+def _answer_warnings(warnings: list[tuple[str, str, str, str, str]]) -> set[str]:
+    """Ask about every kind of warning by itself, as (rule, text, risk, place, line). Stops at the first doubt."""
+    accepted: set[str] = set()
+    rules = list(dict.fromkeys(w[0] for w in warnings))
+    for number, rule in enumerate(rules, start=1):
+        same = [w for w in warnings if w[0] == rule]
+        ui.clear()
+        ui.heading(same[0][1], f"Warning {number} of {len(rules)}")
+        for _, _, _, place, code in same[:5]:
+            if place or code:
+                ui.say(f"  {printable(place)}" + (f":  {printable(code.strip(), 300)}" if code.strip() else ""))
+        if len(same) > 5:
+            ui.say(f"  and {len(same) - 5} more places")
+        ui.console().print()
+        ui.line("warn", f"What can go wrong: {same[0][2]}")
+        ui.console().print()
+        if not ui.confirm("Did you expect this, and do you trust the maker?", "Yes, I expected this", "No, or I am not sure"):
+            ui.say("Not approved. Ask the maker why this is needed, or decline it.")
+            ui.pause()
+            break
+        accepted.add(rule)
+    return accepted
+
+
+def _read(review: Review, read: set[str]) -> None:
     position = 0
     while True:
-        picked = ui.select("Which file?", [ui.Option(printable(f)) for f in review.files], position)
+        options = [ui.Option(printable(f), "read" if f in read else "read this before you approve" if f in review.must_read else "")
+                   for f in review.files]
+        # Point at the next file that matters, then at the one after it.
+        position = next((i for i, f in enumerate(review.files) if f in review.must_read and f not in read), position)
+        done = bool(read) and set(review.must_read) <= read
+        picked = ui.select("Which file?", options, None if done else position)
         if picked is None:
             return
+        name = review.files[picked]
+        ui.read_lines(printable(name), review.text(name))
+        read.add(name)
         position = min(picked + 1, len(review.files) - 1)
-        ui.read_lines(printable(review.files[picked]), review.text(review.files[picked]))
 
 
 def _check_servers(now: state.Status) -> object:
@@ -679,7 +709,8 @@ def _review_server(checked: mcp.Checked, title: str, now: state.Status, note: st
             ui.say(printable(mcp.how_to_remove(server)))
             ui.pause()
             continue
-        if found and not ui.confirm("Approve it despite the warnings above?", "Yes, I trust its maker"):
+        warnings = [(w.rule, w.text, mcp.RISKS.get(w.rule) or RISKS.get(w.rule, UNKNOWN_RISK), w.place, "") for w in found]
+        if {w.rule for w in found} - _answer_warnings(warnings):
             continue
         try:
             mcp.approve(checked)
@@ -702,6 +733,28 @@ def _put_aside(skill: Path) -> Path:
     return target
 
 
+def _decline(review: Review) -> Path:
+    """Take a skill away from every agent and remember that this exact version was not wanted."""
+    moved = _put_aside(review.path)
+    remember(review, declined=True)
+    return moved
+
+
+def _organization(project: Path) -> object:
+    picked = ui.select("May team members also approve skills for their own computer?", [
+        ui.Option("Yes", "after reading them, and never a skill with serious warnings"),
+        ui.Option("No", "only skills that your team approved can be used"),
+    ])
+    if picked is None:
+        return _BACK
+    return main(["setup", "organization", "--project", str(project), *(["--no-personal-approvals"] if picked else [])])
+
+
+def _only_organization(now: state.Status) -> bool:
+    """May nobody add a key of their own here?"""
+    return now.managed or now.policy.require_ca_issued or not now.policy.allow_personal_approvals
+
+
 def _can_approve(now: state.Status) -> bool:
     return not now.managed and not now.policy.require_ca_issued and bool(_existing_private_keys(now.policy))
 
@@ -709,7 +762,7 @@ def _can_approve(now: state.Status) -> bool:
 def _approval_key(now: state.Status) -> Path:
     keys = _existing_private_keys(policies.load_policy(project=now.project))
     if not keys:
-        if now.managed or now.policy.require_ca_issued:
+        if _only_organization(now):
             raise SetupError("Your organization decides which skills are approved. Ask your administrator.")
         return _personal_key(now.project)
     if len(keys) == 1:
@@ -730,6 +783,7 @@ def _approve(review: Review, key: Path, project: Path) -> None:
     result: Result = verify_skill(skill, policies.load_policy(project=project), use_cache=False)
     if not result.ok:
         raise SetupError(f"{review.name} was signed but is still not approved: {'; '.join(result.reasons[:2])}")
+    remember(review, declined=False)
     ui.line("ok", f"Approved {printable(review.name)}")
 
 
@@ -858,7 +912,7 @@ def _more(now: state.Status) -> object:
         ]
     items += [
         (ui.Option("Prepare team approvals on GitHub"),
-         lambda s: main(["setup", "organization", "--project", str(s.project)])),
+         lambda s: _organization(s.project)),
         (ui.Option("Demonstration"), lambda _: main(["demo"])),
         (ui.Option("Commands for the terminal"), _command_help),
     ]

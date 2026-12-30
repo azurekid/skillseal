@@ -14,6 +14,7 @@ from pathlib import Path
 from .cache import cache_path
 from .install import _strip_ours, uninstall
 from .policy import system_policy_path, user_policy_path
+from .review import declined_path
 from .setup import SetupError
 
 _AGENT_FILES = {
@@ -69,7 +70,7 @@ def _remove_trust(home: Path) -> tuple[list[Path], list[Path]]:
             raw = json.loads(target.read_text(encoding="utf-8"))
             signers = [s for s in raw.get("trusted_signers", [])]
             own = bool(raw.get("revoked_skills")) or bool(set(raw) - {"mode", "allow_repo_signers", "trusted_signers", "revoked_skills",
-                                                                            "check_mcp_servers", "approved_mcp_servers"})
+                                                                            "check_mcp_servers", "approved_mcp_servers", "allow_personal_approvals"})
         except (ValueError, AttributeError, TypeError):
             return removed, [target]
         keys_home = (home / ".skillseal-authorities").resolve()
@@ -108,6 +109,9 @@ def remove_everything() -> dict:
     if cache.is_dir() and not cache.is_symlink():
         shutil.rmtree(cache, ignore_errors=True)
         removed.append(cache)
+    if declined_path().is_file():
+        declined_path().unlink()
+        removed.append(declined_path())
     # Skills the user put aside, team packages and team keys are the user's own work.
     _remove_empty(home / ".skillseal/removed", home / ".skillseal")
     kept += [p for p in (home / ".skillseal/removed", home / ".skillseal/exports", home / ".skillseal-authorities") if p.is_dir()]
