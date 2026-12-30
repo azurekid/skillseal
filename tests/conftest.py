@@ -1,4 +1,7 @@
 import json
+import os
+import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -52,3 +55,16 @@ def write_policy(path: Path, pub: Path | None, mode: str = "enforce", **extra) -
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"mode": mode, "trusted_signers": signers, **extra}))
     return path
+
+
+def console_script() -> str:
+    """The installed skillseal program. CI must run these tests, so it may not skip them there."""
+    # Prefer the environment under test: a skillseal elsewhere on PATH (for example a standalone
+    # build) is a different program. Windows keeps programs in Scripts, next to python.exe.
+    folder = Path(sys.executable).parent
+    for path in (str(folder), str(folder / "Scripts"), None):
+        if found := shutil.which("skillseal", path=path):
+            return found
+    if os.environ.get("CI"):
+        pytest.fail("skillseal console script not installed")
+    pytest.skip("skillseal console script not installed")

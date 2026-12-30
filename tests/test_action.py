@@ -1,3 +1,4 @@
+import json
 import os
 import runpy
 import subprocess
@@ -242,5 +243,5 @@ def test_scanners_get_the_batch_and_it_is_removed_before_signing(tmp_path, keys)
     env["ALLOW_NO_SCAN"] = "false"
     assert invoke(env).returncode == 0
     batch, cache_dir_exists = seen.read_text().strip().split("|")
-    assert str(skill.resolve()) in batch and cache_dir_exists == "True"
+    assert str(skill.resolve()) in json.loads(batch) and cache_dir_exists == "True"
     assert not list(Path(env["RUNNER_TEMP"]).iterdir())  # cache removed with the scan phase

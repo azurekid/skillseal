@@ -3,7 +3,6 @@
 import base64
 import json
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -11,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import make_key, make_skill, write_policy
+from conftest import console_script, make_key, make_skill, write_policy
 from skillseal import cache, doctor, hooks, status
 from skillseal import policy as policy_mod
 from skillseal.cli import main
@@ -255,9 +254,7 @@ def test_audit_log_is_rotated_and_private(project, isolated_env, monkeypatch):
 
 @posix_only
 def test_project_pythonpath_cannot_replace_skillseal(project, tmp_path):
-    exe = shutil.which("skillseal", path=str(Path(sys.executable).parent))
-    if not exe:
-        pytest.skip("skillseal console script not installed")
+    exe = console_script()
     make_skill(project / ".claude/skills")
     evil = project / "skillseal"
     evil.mkdir()
@@ -285,14 +282,9 @@ def test_scanner_that_changes_files_blocks_signing(tmp_path, keys, capsys):
 
 # --- doctor --------------------------------------------------------------------------
 
-def real_exe():
-    exe = shutil.which("skillseal", path=str(Path(sys.executable).parent))
-    return exe or pytest.skip("skillseal console script not installed")
-
-
 @pytest.mark.parametrize("agent", ["claude", "copilot", "codex", "gemini", "opencode"])
 def test_doctor_proves_that_installed_hooks_block(project, agent, capsys):
-    install(agent, "user", project, exe=real_exe())
+    install(agent, "user", project, exe=console_script())
     assert main(["doctor", "--agent", agent, "--project", str(project)]) == 0
     assert f"{agent}: user hook blocks an unsigned skill" in capsys.readouterr().out
 
@@ -317,7 +309,7 @@ def test_doctor_never_runs_a_command_supplied_by_the_project(project, tmp_path, 
 @pytest.mark.parametrize("mode", ["audit", "warn"])
 def test_doctor_reports_modes_that_do_not_block(project, isolated_env, keys, capsys, mode):
     write_policy(isolated_env / ".config/skillseal/policy.json", keys[1], mode=mode)
-    install("copilot", "user", project, exe=real_exe())
+    install("copilot", "user", project, exe=console_script())
     main(["doctor", "--agent", "copilot", "--project", str(project)])
     assert f"does not block it (mode is {mode})" in capsys.readouterr().out
 

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import make_skill, write_policy
+from conftest import console_script, make_skill, write_policy
 from skillseal import menu, status, ui
 from skillseal.cli import main
 from skillseal.policy import load_policy, user_policy_path
@@ -21,9 +21,7 @@ from skillseal.verify import verify_skill
 
 @pytest.fixture
 def project(tmp_path, monkeypatch, isolated_env):
-    exe = shutil.which("skillseal", path=str(Path(sys.executable).parent))
-    if not exe:
-        pytest.skip("skillseal console script not installed")
+    exe = console_script()
     monkeypatch.setattr(menu, "_default_exe", lambda: exe)
     monkeypatch.setattr(status, "installed_agents", lambda: ["copilot"])
     for name in ("CLAUDE_CONFIG_DIR", "COPILOT_HOME", "COPILOT_SKILLS_DIRS"):

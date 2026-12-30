@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import make_skill, write_policy
+from conftest import console_script, make_skill, write_policy
 from skillseal import cache
 from skillseal.hooks import run_hook
 from skillseal.install import install
@@ -294,11 +294,7 @@ def _run(how, payload, cwd, shell_exe=None):
 
 
 def _real_skillseal(tmp_path):
-    # Prefer the console script of the environment under test: a skillseal elsewhere on PATH
-    # (for example a standalone PyInstaller build) is a different program and breaks when copied.
-    found = shutil.which("skillseal", path=str(Path(sys.executable).parent)) or shutil.which("skillseal")
-    if not found:
-        pytest.skip("skillseal console script not installed")
+    found = console_script()
     # A copy in a folder with a space and an apostrophe proves the quoting.
     target = tmp_path / "my tools's" / Path(found).name
     target.parent.mkdir()
