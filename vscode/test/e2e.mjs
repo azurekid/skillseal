@@ -76,7 +76,7 @@ const listing = () => {
   const walk = folder => {
     for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
       const file = path.join(folder, entry.name), name = path.relative(home, file).split(path.sep).join('/');
-      if (/^(code|Library|\.vscode[^/]*|\.pki|\.dbus|\.npm|\.copilot\/(?!hooks|skills)|\.config\/(Code|dconf|pulse|ibus)|\.cache\/(?!skillseal)|AppData\/(?!Local\/Programs\/skillseal))/.test(name)) { continue; }
+      if (/^(code|Library|\.vscode[^/]*|\.pki|\.dbus|\.npm|\.local\/share\/pki|\.copilot\/(?!hooks|skills)|\.config\/(Code|dconf|pulse|ibus)|\.cache\/(?!skillseal)|AppData\/(?!Local\/Programs\/skillseal))/.test(name)) { continue; }
       if (entry.isDirectory()) { walk(file); } else { found[name] = entry.isSymbolicLink() ? fs.readlinkSync(file) : fs.readFileSync(file, 'utf8'); }
     }
   };
