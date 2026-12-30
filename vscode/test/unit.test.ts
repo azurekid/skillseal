@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
-import { Review, Skill, Status, approvalQuestion, clean, merge, nextStep, printable, statusBar, testSummary, unseen } from '../src/model';
+import { Review, Server, Skill, Status, amount, approvalQuestion, clean, merge, nextStep, printable, serverQuestion, statusBar, testSummary, unseen } from '../src/model';
 import { Missing, Outdated, Refused, ask, candidates, contains, find } from '../src/program';
 
 const status = (change: Partial<Status> = {}): Status => ({
@@ -63,9 +63,9 @@ test('misleading characters in file names are shown', () => {
 test('a changed skill is announced again, an unchanged one is not', () => {
   const seen = new Set<string>();
   const skill = (digest: string): Skill => ({ ...review({ digest }), project: '/p' });
-  assert.equal(unseen([skill('1')], seen).length, 1);
-  assert.equal(unseen([skill('1')], seen).length, 0);
-  assert.equal(unseen([skill('2')], seen).length, 1);
+  assert.equal(unseen([skill('1')], s => s.digest, seen).length, 1);
+  assert.equal(unseen([skill('1')], s => s.digest, seen).length, 0);
+  assert.equal(unseen([skill('2')], s => s.digest, seen).length, 1);
 });
 
 test('only skills without any warning are approved together', () => {
@@ -122,4 +122,30 @@ test('answers of the program', { skip: process.platform === 'win32' }, async () 
   await assert.rejects(run(`echo "argument cmd: invalid choice: 'editor'" >&2; exit 2`), Outdated);
   await assert.rejects(run('exit 3'), /unexpectedly \(3\)/);
   await assert.rejects(run('exec sleep 20', 300), /too long/);
+});
+
+const server = (change: Partial<Server> = {}): Server => ({
+  name: 'docs', source: '/p/.mcp.json', line: 3, kind: 'project', agents: ['Claude Code'], why: 'New: you have not approved this MCP server',
+  summary: 'npx docs', status: 'new', digest: 'd', details: [{ label: 'Runs', value: 'npx docs' }], findings: [], can_approve: true, remove: '', ...change,
+});
+
+test('MCP servers count, and an unchecked one is never called protected', () => {
+  const mcp = (checked: boolean, waiting: number) => ({ checked, total: 2, approved: 2 - waiting, waiting: Array.from({ length: waiting }, (_, i) => ({ name: `s${i}`, source: '/p/.mcp.json', digest: 'd' })) });
+  assert.equal(statusBar(status({ mcp: mcp(true, 0) })).text, 'protected');
+  assert.equal(statusBar(status({ mcp: mcp(true, 1), next: 'review' })).text, '1 to review');
+  assert.equal(statusBar(status({ mcp: mcp(false, 0), next: 'check-mcp' })).text, 'skills protected');
+  assert.equal(nextStep(status({ mcp: mcp(false, 0), next: 'check-mcp' }))?.command, 'skillseal.serversOn');
+  assert.equal(nextStep(status({ mcp: mcp(true, 2), next: 'review' }))?.label, 'Review 2 MCP servers');
+  const both = merge([status({ mcp: mcp(true, 1), next: 'review' }), status({ mcp: mcp(true, 1) }), status()]);
+  assert.equal(both.mcp?.waiting.length, 1);
+  assert.equal(both.mcp?.checked, false); // one of the programs or policies does not check them
+  assert.equal(amount(1, 2), '1 skill and 2 MCP servers');
+});
+
+test('the question about a server shows what it runs and its warnings', () => {
+  assert.equal(serverQuestion(server()).confirm, 'Approve');
+  const q = serverQuestion(server({ findings: [{ severity: 'MEDIUM', rule: 'SS601', text: 'Can change', place: '' }] }));
+  assert.equal(q.confirm, 'Approve Anyway');
+  assert.match(q.detail, /Runs: npx docs/);
+  assert.match(q.detail, /• Can change/);
 });

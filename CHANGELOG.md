@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+**After upgrading, MCP servers are not checked until you turn it on.** Run `skillseal` and choose
+**Check MCP servers too**, or run `skillseal mcp on`. Turning on blocking from the start screen or VS Code
+also turns it on.
+
+- Approve MCP servers as well as skills, for Claude Code, Copilot, Codex, Gemini CLI and OpenCode. You see
+  the exact command or address, with passwords hidden, and warnings such as "can download a newer version
+  by itself". Any change needs a new approval. What a server does is not checked; see
+  [what is covered](REFERENCE.md#mcp-servers).
+- `skillseal mcp list|approve|withdraw|on|off`. `check`, `run` and `status` include MCP servers.
+- Policy fields `check_mcp_servers` and `approved_mcp_servers`. A project cannot set them.
 - [VS Code extension](vscode/README.md) with the program included. One click protects your agents.
   Read skills with suspicious lines underlined, then approve or remove them without a terminal.
 - Uninstalling the extension removes the hooks, program, settings, log and personal approval key

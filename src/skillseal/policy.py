@@ -86,6 +86,9 @@ class Policy:
     sources: list[str] = field(default_factory=list)
     revoked_skills: dict[str, str] = field(default_factory=dict)
     require_ca_issued: bool = False
+    # MCP servers. Never taken from a repository policy: a project may not approve its own servers.
+    check_mcp_servers: bool = False
+    approved_mcp_servers: dict[str, dict] = field(default_factory=dict)
 
     def fingerprint(self) -> str:
         material: dict[str, str] = {}
@@ -189,6 +192,15 @@ def _layer(data: dict, path: Path) -> Policy:
             raise PolicyError(f"{path}: revoked_skills keys must be lowercase SHA256 hex digests")
         if not isinstance(reason, str) or not reason.strip():
             raise PolicyError(f"{path}: each revoked_skills entry needs a nonempty reason")
+    check_mcp = data.get("check_mcp_servers", False)
+    if not isinstance(check_mcp, bool):
+        raise PolicyError(f"{path}: check_mcp_servers must be true or false")
+    servers = data.get("approved_mcp_servers", {})
+    if not isinstance(servers, dict) or any(
+        len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest) or not isinstance(entry, dict)
+        for digest, entry in servers.items()
+    ):
+        raise PolicyError(f"{path}: approved_mcp_servers must map SHA256 digests to objects (see: skillseal mcp list --json)")
     return Policy(
         mode=mode,
         signers=signers,
@@ -197,6 +209,8 @@ def _layer(data: dict, path: Path) -> Policy:
         sources=[str(path)],
         revoked_skills=dict(revoked),
         require_ca_issued=require_ca_issued,
+        check_mcp_servers=check_mcp,
+        approved_mcp_servers=dict(servers),
     )
 
 

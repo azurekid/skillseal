@@ -6,6 +6,8 @@ export interface Status {
   policy: { mode: string | null; managed: boolean; signers: string[] };
   agents: Agent[];
   skills: { total: number; approved: number; waiting: { path: string; status: string }[] };
+  /** Missing in programs that do not know MCP servers yet. */
+  mcp?: { checked: boolean; total: number; approved: number; waiting: { name: string; source: string; digest: string }[] };
   approver: 'you' | 'team' | 'organization' | 'nobody';
 }
 export interface Finding { file: string; line: number; severity: string; rule: string; text: string }
@@ -13,14 +15,21 @@ export interface Review {
   path: string; name: string; description: string; why: string; problem: string | null; digest: string;
   files: string[]; findings: Finding[]; can_approve: boolean; replaces_signature: boolean; in_project: boolean;
 }
+export interface ServerFinding { severity: string; rule: string; text: string; place: string }
+/** An MCP server that waits for approval. */
+export interface Server {
+  name: string; source: string; line: number; kind: 'project' | 'user' | 'plugin'; agents: string[]; why: string; summary: string;
+  status: string; digest: string; details: { label: string; value: string }[]; findings: ServerFinding[]; can_approve: boolean; remove: string;
+}
 export interface TestResult { agent: string; label: string; result: 'blocks' | 'notices' | 'failed'; detail: string }
 export interface CheckReply { tests: TestResult[]; problems: string[] }
 
 /** A skill with the folder it was found from; the program needs both. */
 export interface Skill extends Review { project: string }
+export interface McpServer extends Server { project: string }
 
 // The order in which steps make sense; the same as in the program.
-const STEPS = ['fix-policy', 'set-up', 'fix-project', 'protect', 'review', 'turn-on-blocking', 'nothing'];
+const STEPS = ['fix-policy', 'set-up', 'fix-project', 'protect', 'review', 'check-mcp', 'turn-on-blocking', 'nothing'];
 const AGENT_STATES = ['switched-off', 'unprotected', 'outdated', 'project-only', 'watching', 'blocking'];
 
 export const AGENT_TEXT: Record<string, string> = {
@@ -46,14 +55,26 @@ export function merge(all: Status[]): Status {
     if (AGENT_STATES.indexOf(agent.state) < AGENT_STATES.indexOf(known.state)) { known.state = agent.state; }
   }
   const waiting = [...new Map(all.flatMap(s => s.skills.waiting).map(w => [w.path, w])).values()];
+  const mcp = all.map(s => s.mcp ?? { checked: false, total: 0, approved: 0, waiting: [] });
   return {
     ...first,
+    mcp: {
+      checked: mcp.every(m => m.checked), total: mcp.reduce((n, m) => n + m.total, 0), approved: mcp.reduce((n, m) => n + m.approved, 0),
+      waiting: [...new Map(mcp.flatMap(m => m.waiting).map(w => [serverKey(w), w])).values()],
+    },
     next: all.map(s => s.next).sort((a, b) => STEPS.indexOf(a) - STEPS.indexOf(b))[0],
     error: all.find(s => s.error)?.error ?? null,
     policy: { ...first.policy, mode: all.every(s => s.policy.mode === 'enforce') ? 'enforce' : first.policy.mode === 'enforce' ? 'audit' : first.policy.mode },
     agents: [...agents.values()],
     skills: { total: all.reduce((n, s) => n + s.skills.total, 0), approved: all.reduce((n, s) => n + s.skills.approved, 0), waiting },
   };
+}
+
+export function serverKey(s: { name: string; source: string; digest: string }): string { return `${s.source}\n${s.name}\n${s.digest}`; }
+
+/** "1 skill and 2 MCP servers", or an empty text. */
+export function amount(skills: number, servers: number): string {
+  return names([...(skills ? [count(skills, 'skill')] : []), ...(servers ? [count(servers, 'MCP server')] : [])]);
 }
 
 export function count(n: number, noun: string): string { return `${n} ${noun}${n === 1 ? '' : 's'}`; }
@@ -72,7 +93,7 @@ export interface Bar { icon: string; text: string; tooltip: string; level: 'ok' 
 export const NOT_SET_UP: Bar = { icon: 'shield', text: 'not set up', tooltip: 'Protect your AI agents from skills you did not approve.', level: 'warning' };
 
 export function statusBar(s: Status): Bar {
-  const waiting = s.skills.waiting.length;
+  const servers = s.mcp?.waiting.length ?? 0, waiting = s.skills.waiting.length + servers;
   const blocking = s.policy.mode === 'enforce';
   if (s.error) { return { icon: 'error', text: 'settings problem', tooltip: 'Your approval settings cannot be used, so protected agents block everything.', level: 'error' }; }
   if (s.next === 'set-up') { return NOT_SET_UP; }
@@ -80,26 +101,27 @@ export function statusBar(s: Status): Bar {
   if (waiting) {
     return {
       icon: blocking ? 'error' : 'eye', text: `${waiting} to review`, level: 'warning',
-      tooltip: `${count(waiting, 'skill')} ${waiting === 1 ? 'needs' : 'need'} your approval.` + (blocking ? ' Protected agents stop until you approve or remove them.' : ' Nothing is blocked yet.'),
+      tooltip: `${amount(s.skills.waiting.length, servers)} ${waiting === 1 ? 'needs' : 'need'} your approval.` + (blocking ? ' Protected agents stop until you approve or remove them.' : ' Nothing is blocked yet.'),
     };
   }
   const open = s.agents.filter(a => !['blocking', 'watching'].includes(a.state));
   if (!s.agents.length) { return { icon: 'shield', text: 'no agent found', tooltip: 'No AI agent was found on this computer.', level: 'warning' }; }
   if (open.length) { return { icon: 'shield', text: `${count(open.length, 'agent')} not protected`, tooltip: `Not fully protected: ${names(open.map(a => a.label))}.`, level: 'warning' }; }
   if (!blocking) { return { icon: 'eye', text: 'watching', tooltip: 'Skillseal is watching. Blocking is still off.', level: 'ok' }; }
-  return { icon: 'verified', text: 'protected', tooltip: 'Your agents only use skills you approved.', level: 'ok' };
+  if (s.mcp?.total && !s.mcp.checked) { return { icon: 'verified', text: 'skills protected', tooltip: 'Your agents only use skills you approved. MCP servers are not checked yet.', level: 'ok' }; }
+  return { icon: 'verified', text: 'protected', tooltip: `Your agents only use skills ${s.mcp?.checked ? 'and MCP servers ' : ''}you approved.`, level: 'ok' };
 }
 
 export interface Step { label: string; command: string; detail: string }
 
 /** The one thing worth doing now, if any. */
 export function nextStep(s: Status): Step | undefined {
-  const waiting = s.skills.waiting.length;
   switch (s.next) {
     case 'fix-policy': return { label: 'Show what is wrong', command: 'skillseal.explain', detail: '' };
     case 'fix-project': return { label: 'See why protection is off here', command: 'skillseal.explain', detail: '' };
     case 'protect': return { label: s.agents.length ? `Protect ${names(s.agents.filter(a => !['blocking', 'watching'].includes(a.state)).map(a => a.label))}` : 'Choose an agent to protect', command: 'skillseal.protect', detail: '' };
-    case 'review': return { label: `Review ${count(waiting, 'skill')}`, command: 'skillseal.skills.focus', detail: '' };
+    case 'review': return { label: `Review ${amount(s.skills.waiting.length, s.mcp?.waiting.length ?? 0)}`, command: 'skillseal.skills.focus', detail: '' };
+    case 'check-mcp': return { label: 'Check MCP servers too', command: 'skillseal.serversOn', detail: '' };
     case 'turn-on-blocking': return s.policy.managed ? undefined : { label: 'Turn on blocking', command: 'skillseal.blockingOn', detail: '' };
     default: return undefined;
   }
@@ -126,12 +148,26 @@ export function approvalQuestion(skill: Review, approver: Status['approver'], op
   };
 }
 
+export function serverQuestion(server: Server): Question {
+  const warnings = [...new Set(server.findings.map(f => f.text + (f.place ? ` (${f.place})` : '')))];
+  return {
+    message: warnings.length ? `Approve the MCP server ${server.name} despite the warnings?` : `Approve the MCP server ${server.name}?`,
+    detail: [
+      server.why + '.',
+      server.details.map(d => `${d.label}: ${d.value}`).join('\n'),
+      ...(warnings.length ? ['Warnings:\n' + warnings.map(w => `• ${w}`).join('\n')] : []),
+      'Skillseal does not look at what the server does. Only approve it if you trust its maker. Any change here needs a new approval.',
+    ].join('\n\n'),
+    confirm: warnings.length ? 'Approve Anyway' : 'Approve',
+  };
+}
+
 export function clean(skills: Skill[]): Skill[] { return skills.filter(s => s.can_approve && !s.findings.length); }
 
-/** Skills the user has not been told about yet; a changed version counts as new. */
-export function unseen(skills: Skill[], seen: Set<string>): Skill[] {
-  const fresh = skills.filter(s => !seen.has(`${s.path}\n${s.digest}`));
-  for (const s of fresh) { seen.add(`${s.path}\n${s.digest}`); }
+/** Items the user has not been told about yet; a changed version counts as new. */
+export function unseen<T>(items: T[], key: (item: T) => string, seen: Set<string>): T[] {
+  const fresh = items.filter(i => !seen.has(key(i)));
+  for (const i of fresh) { seen.add(key(i)); }
   return fresh;
 }
 

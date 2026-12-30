@@ -10,7 +10,7 @@ from conftest import console_script, make_key, make_skill, write_policy
 from skillseal import cleanup, menu
 from skillseal.cleanup import remove_everything
 from skillseal.install import install
-from skillseal.policy import user_policy_path
+from skillseal.policy import load_policy, user_policy_path
 from skillseal.setup import SetupError
 from skillseal.status import LABELS
 
@@ -134,3 +134,14 @@ def test_managed_computer_is_left_alone(project, tmp_path, monkeypatch):
     with pytest.raises(SetupError, match="organization manages"):
         remove_everything()
     assert tree() == before
+
+
+def test_approved_mcp_servers_do_not_keep_the_settings(project):
+    from skillseal import mcp
+
+    (project / ".mcp.json").write_text('{"mcpServers": {"docs": {"command": "docs"}}}')
+    set_up(project)
+    found, = mcp.check_all(["claude"], [project], load_policy(project=project))
+    mcp.approve(found)
+    remove_everything()
+    assert not user_policy_path().exists()

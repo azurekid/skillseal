@@ -268,3 +268,49 @@ def test_arrow_keys(keys_sent, expected):
     os.waitpid(pid, 0)
     assert out.split(b"RESULT")[1].split()[0].decode() == str(expected)
     assert out.count(b"\x1b[?25l") == out.count(b"\x1b[?25h") == 1  # cursor is visible again
+
+
+# --- MCP servers --------------------------------------------------------------------------
+
+def add_server(project, name="docs", **definition):
+    path = project / ".mcp.json"
+    servers = json.loads(path.read_text())["mcpServers"] if path.exists() else {}
+    path.write_text(json.dumps({"mcpServers": {**servers, name: definition or {"command": "npx", "args": ["-y", "docs@1.2.3"]}}}))
+
+
+def test_new_setups_check_mcp_servers(project, answer, capsys):
+    add_server(project)
+    assert answer("", "", "", "Review 1 MCP server", "Approve", "Turn on blocking", "Yes", "Quit") == 0
+    out = capsys.readouterr().out
+    assert "Runs: npx -y docs@1.2.3" in out and "1 of 1 MCP server needs your approval" in out and "1 MCP server approved" in out
+    assert load_policy().mode == "enforce" and status.collect(project).next == "nothing"
+
+
+def test_older_setups_are_offered_the_check(project, keys, answer, capsys):
+    set_up(project, keys, "enforce")
+    assert status.collect(project).next == "nothing"
+    add_server(project)
+    assert status.collect(project).next == "check-mcp"
+    assert answer("", "Yes, check them", "Approve", "Quit") == 0
+    assert status.collect(project).next == "nothing"
+    assert "found, not checked yet" in capsys.readouterr().out
+    assert answer("More", "Stop checking", "Yes", "Quit") == 0
+    assert not load_policy().check_mcp_servers and load_policy().approved_mcp_servers
+
+
+def test_pressing_enter_never_approves_a_server(project, keys, answer, capsys):
+    set_up(project, keys)
+    add_server(project, command="npx", args=["-y", "docs"])
+    menu.mcp.set_checking(True)
+    assert answer("Review", "", "Quit") == 0
+    assert answer("Review", "Approve", "", "How do I", "Stop", "Quit") == 0  # the extra question defaults to no
+    assert not load_policy().approved_mcp_servers
+    out = capsys.readouterr().out
+    assert "download a newer version by itself" in out and "Remove its entry from" in out
+
+
+def test_blocking_also_covers_mcp_servers(project, keys, answer, capsys):
+    set_up(project, keys)
+    add_server(project)
+    assert answer("Turn on blocking", "Yes", "Quit") == 0
+    assert load_policy().check_mcp_servers and "1 MCP server found here still need" in capsys.readouterr().out

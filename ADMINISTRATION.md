@@ -355,6 +355,38 @@ Signing replaces the root `skill.oms.sig`; organizational approval does not
 preserve a separate vendor signature. Verify vendor provenance before approval
 and retain that evidence outside the skill folder if required.
 
+## Approve MCP servers for a team
+
+The policy can also list the [MCP servers](REFERENCE.md#mcp-servers) that developers may use. A team setup
+file (`skillseal-team.zip`) cannot contain them, so distribute the policy itself, for example as a
+[system policy](REFERENCE.md#the-trust-policy).
+
+1. On your own computer, open a project that uses the servers, review them and run:
+
+   ```text
+   skillseal mcp list --json
+   ```
+
+2. For each server you approve, copy the value of `digest_anywhere`. The value of `digest` can contain your
+   own folder, and then only works on your computer.
+3. Add them to the policy and keep its other fields:
+
+   ```json
+   "check_mcp_servers": true,
+   "approved_mcp_servers": {
+     "REPLACE_WITH_DIGEST_ANYWHERE": { "name": "issue-tracker", "summary": "npx -y issue-tracker-mcp@1.4.2" }
+   }
+   ```
+
+4. Test with `skillseal mcp list` on another computer while the policy is still in `audit` mode.
+
+The digest covers the whole entry, so everyone needs the same one. Put personal keys in a variable
+(`"API_KEY": "${API_KEY}"`), not in the entry: otherwise each developer has a different digest, and the key is
+in the file. Agents that write the entry differently need a digest each.
+
+With a system policy, developers cannot approve servers themselves. An unlisted server is blocked in
+`enforce` mode. To withdraw a server, remove its digest and distribute the policy again.
+
 ## Optional: keyless workflow trust
 
 If you prefer no persistent private key, set `signing-method: sigstore`, remove

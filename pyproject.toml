@@ -22,6 +22,7 @@ dependencies = [
   # sigstore releases no longer pull certifi in, so a fresh install could not verify.
   "pyopenssl>=24",
   "certifi>=2024.2.2",
+  "tomli>=2; python_version < '3.11'",  # Codex settings
   "rich>=13",  # start screen; already installed by sigstore
 ]
 

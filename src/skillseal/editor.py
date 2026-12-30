@@ -13,7 +13,7 @@ import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from . import __version__, menu, status as state
+from . import __version__, mcp, menu, status as state
 from .cleanup import remove_everything
 from .doctor import FAIL, diagnose
 from .review import PLAIN, Review, look_at
@@ -55,8 +55,23 @@ def _status(now: state.Status, _: dict) -> dict:
     return {**now.to_dict(), "approver": _approver(now)}
 
 
+def _server(checked: mcp.Checked, now: state.Status) -> dict:
+    server = checked.server
+    found = mcp.warnings(server)
+    return {
+        "name": printable(server.name), "source": str(server.source), "line": mcp.line_of(server), "kind": server.kind,
+        "agents": [state.LABELS.get(a, a) for a in server.agents], "why": printable(checked.why, 600),
+        "summary": mcp.summary(server), "status": checked.status, "digest": checked.digest,
+        "details": [{"label": label, "value": value} for label, value in mcp.details(server)] if not server.problem else [],
+        "findings": [{"severity": w.severity, "rule": w.rule, "text": w.text, "place": printable(w.place)} for w in found],
+        "can_approve": not server.problem and not mcp.refused(found) and not now.managed,
+        "remove": printable(mcp.how_to_remove(server)),
+    }
+
+
 def _reviews(now: state.Status, _: dict) -> dict:
-    return {"reviews": [_review(look_at(r), now.project) for r in now.waiting]}
+    return {"reviews": [_review(look_at(r), now.project) for r in now.waiting],
+            "servers": [_server(c, now) for c in now.waiting_servers]}
 
 
 def _agents(request: dict) -> list[str]:
@@ -123,6 +138,23 @@ def _approve(now: state.Status, request: dict) -> dict:
     return {}
 
 
+def _approve_server(now: state.Status, request: dict) -> dict:
+    checked = next((c for c in now.waiting_servers if c.digest and c.digest == request.get("digest")), None)
+    if checked is None:
+        raise SetupError("This MCP server changed or is no longer waiting for approval. Review it again.")
+    if mcp.warnings(checked.server) and request.get("accept_warnings") is not True:
+        raise SetupError("This MCP server has warnings. Confirm them before approving.")
+    mcp.approve(checked)  # refuses serious warnings, changes and managed computers
+    return {}
+
+
+def _servers(now: state.Status, request: dict) -> dict:
+    if not isinstance(request.get("on"), bool):
+        raise SetupError("Say whether MCP servers must be checked: true or false.")
+    mcp.set_checking(request["on"])
+    return {}
+
+
 def _remove(now: state.Status, request: dict) -> dict:
     return {"moved_to": str(menu._put_aside(_waiting(now, request).path))}
 
@@ -155,7 +187,7 @@ def _check(agents: list[str], project: Path) -> dict:
 
 
 ACTIONS = {"status": _status, "reviews": _reviews, "setup": _setup, "protect": _protect, "approve": _approve,
-           "remove": _remove, "blocking": _blocking, "test": _test}
+           "approve-server": _approve_server, "check-servers": _servers, "remove": _remove, "blocking": _blocking, "test": _test}
 
 
 def answer(request: object) -> dict:

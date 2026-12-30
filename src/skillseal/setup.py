@@ -23,6 +23,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from . import install as hooks
 from . import policy as policies
 from .discover import PROJECT_DIRS, discover
+from .mcp import check_all
 from .policy import load_policy, user_policy_path
 from .sign import SignError, sign_skill
 from .verify import verify_skill
@@ -204,7 +205,9 @@ def join_team(bundle: Path, agent: str, exe: str, yes: bool, cwd: Path) -> int:
             "mode": "enforce", "trusted_signers": [], "allow_repo_signers": False,
         }
         if not replace_default:
-            same = dict(existing) if isinstance(existing, dict) else {}
+            # Your own MCP decisions are not part of the team's package, and are kept.
+            own = ("check_mcp_servers", "approved_mcp_servers")
+            same = {k: v for k, v in existing.items() if k not in own} if isinstance(existing, dict) else {}
             same["mode"] = "audit"
             if same != policy or existing.get("mode") not in ("audit", "warn", "enforce"):
                 raise SetupError(f"A different policy already exists at {target}. Nothing replaced; ask your administrator to merge it.")
@@ -259,6 +262,9 @@ def enable_enforcement(agent: str, yes: bool, cwd: Path) -> int:
     failed = [result for result in results if not result.ok]
     if failed:
         raise SetupError(f"{len(failed)} skills still need approval. Run skillseal check --agent {agent}.")
+    servers = [c for c in check_all([agent], [cwd], policy) if not c.ok] if policy.check_mcp_servers else []
+    if servers:
+        raise SetupError(f"{len(servers)} MCP servers still need approval. Run skillseal check --agent {agent}.")
     print(f"All {len(results)} discovered skills verify for {agent} in this project.")
     print("Enforce mode affects every configured guard using this policy, including other projects.")
     print("Confirm your agent actually loads its hooks; this check cannot prove host enforcement.")
