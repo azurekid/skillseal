@@ -3,8 +3,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import {
-  AGENT_TEXT, Agent, NOT_SET_UP, CheckReply, McpServer, Review, Server, Skill, Status, amount, approvalQuestion, clean, count, merge, names,
-  nextStep, printable, serverKey, serverQuestion, statusBar, testSummary, unseen,
+  AGENT_TEXT, Agent, NOT_SET_UP, CheckReply, McpServer, Review, Server, Skill, Status, amount, approvalQuestion, count, merge, names,
+  nextStep, printable, serverKey, serverQuestion, statusBar, testSummary, unread, unseen, warningQuestion, warningsOf,
 } from './model';
 import { bundled, discard, forget, newer, place, programFile, programFolder, readRecord, removeProgram, unpack, versionOf, writeRecord } from './install';
 import { Missing, Outdated, Refused, ask, contains, find } from './program';
@@ -55,7 +55,7 @@ class App {
       vscode.window.registerTreeDataProvider('skillseal.protection', this.protection));
     const commands: Record<string, (node?: Node) => unknown> = {
       refresh: () => this.refresh(), setup: () => this.setup(), update: () => this.update(), team: () => this.team(), removeAll: () => this.removeAll(), protect: () => this.protect(),
-      approve: n => this.approve(n), approveClean: () => this.approveClean(), remove: n => this.remove(n), removeServer: n => this.removeServer(n),
+      approve: n => this.approve(n), decline: n => this.decline(n), removeServer: n => this.removeServer(n),
       serversOn: () => this.serversOn(), serversOff: () => this.serversOff(), read: n => this.read(n),
       blockingOn: () => this.blockingOn(), blockingOff: () => this.blockingOff(), test: () => this.test(),
       terminal: () => this.terminal(), explain: () => this.explain(), showLog: () => this.log.show(),
@@ -209,7 +209,6 @@ class App {
     this.shown = now;
     const context: Record<string, unknown> = {
       state: this.state, blocking: s?.policy.mode === 'enforce', managed: !!s?.policy.managed, mcp: !!s?.mcp?.checked,
-      clean: s?.approver === 'you' && clean(this.skills).length > 1,
     };
     for (const [key, value] of Object.entries(context)) { void vscode.commands.executeCommand('setContext', `skillseal.${key}`, value); }
 
@@ -270,7 +269,7 @@ class App {
     if (!total || !vscode.workspace.getConfiguration('skillseal').get('notifyNewSkills', true)) { return; }
     const what = total > 1 ? `${amount(fresh.length, servers.length)} need your approval.`
       : fresh.length ? `The skill ${fresh[0].name} needs your approval. ${fresh[0].why}.` : `The MCP server ${servers[0].name} needs your approval. ${servers[0].why}.`;
-    const stopped = this.status?.policy.mode === 'enforce' ? ' Protected agents stop until you approve or remove ' + (total === 1 ? 'it.' : 'them.') : '';
+    const stopped = this.status?.policy.mode === 'enforce' ? ' Protected agents stop until you approve or decline ' + (total === 1 ? 'it.' : 'them.') : '';
     void vscode.window.showWarningMessage(`Skillseal: ${what}${stopped}`, 'Review').then(answer => {
       if (answer) { void vscode.commands.executeCommand('skillseal.skills.focus'); }
     });
@@ -333,8 +332,9 @@ class App {
     if (node.kind === 'file') {
       const item = new vscode.TreeItem(printable(node.file));
       const found = node.skill.findings.filter(f => f.file === node.file).length;
-      item.description = found ? count(found, 'warning') : '';
-      item.iconPath = icon(found ? 'warning' : 'file', found ? yellow : undefined);
+      const opened = this.openedFiles(node.skill).has(node.file);
+      item.description = [...(found ? [count(found, 'warning')] : []), ...(opened ? ['read'] : node.skill.must_read.includes(node.file) ? ['read this first'] : [])].join(', ');
+      item.iconPath = icon(found ? 'warning' : opened ? 'check' : 'file', found ? yellow : undefined);
       item.command = { command: 'skillseal.read', title: 'Read', arguments: [node] };
       return item;
     }
@@ -342,12 +342,14 @@ class App {
     const item = new vscode.TreeItem(skill.name, vscode.TreeItemCollapsibleState.Collapsed);
     const warnings = [...new Set(skill.findings.map(f => f.text))];
     item.id = `${skill.path}\n${skill.digest}`;
-    item.contextValue = skill.can_approve && ['you', 'team'].includes(this.status!.approver) ? 'skill.approvable' : 'skill.refused';
-    item.description = (skill.why.startsWith('It is different') ? 'changed, ' : '')
+    const mine = ['you', 'team'].includes(this.status!.approver);
+    item.contextValue = !skill.can_approve ? 'skill.refused' : mine ? 'skill.approvable' : 'skill.organization';
+    item.description = (skill.declined ? 'declined before, ' : skill.why.startsWith('It is different') ? 'changed, ' : '')
       + (!skill.can_approve ? 'cannot be approved' : warnings.length ? count(warnings.length, 'warning') : 'no warnings found');
     item.iconPath = !skill.can_approve ? icon('error', red) : warnings.length ? icon('warning', yellow) : icon('question', undefined);
     item.tooltip = [skill.name, skill.description, printable(skill.path), '', `${skill.why}.`, ...(skill.problem ? [skill.problem] : []),
-      ...warnings.map(w => `• ${w}`), ...(skill.can_approve ? [] : ['Skillseal will not approve this. Remove it, or ask its maker for a fixed version.'])].join('\n');
+      ...warnings.map(w => `• ${w}`), ...skill.abilities.map(a => `• ${a}`), ...(!skill.can_approve ? ['Skillseal will not approve this. Decline it, or ask its maker for a fixed version.']
+        : mine ? [] : ['Your organization approves skills. Ask your administrator.'])].join('\n');
     item.command = { command: 'skillseal.read', title: 'Read', arguments: [node] };
     return item;
   }
@@ -514,13 +516,15 @@ class App {
   }
 
   private async approveServer(server: McpServer): Promise<void> {
-    const { message, detail, confirm } = serverQuestion(server);
+    const accepted = await this.answerWarnings(server, () => this.openServer(server));
+    if (!accepted) { return; }
+    const { message, detail } = serverQuestion(server);
     const open = 'Open Its Settings';
-    // The first button is the default. With warnings, that must not be the approval.
-    const answer = await vscode.window.showWarningMessage(message, { modal: true, detail }, ...(server.findings.length ? [open, confirm] : [confirm]));
+    // The first button is the default, and that is never the approval.
+    const answer = await vscode.window.showWarningMessage(message, { modal: true, detail }, open, 'Approve');
     if (answer === open) { return this.openServer(server); }
-    if (answer !== confirm) { return; }
-    await this.busy(`approving ${server.name}...`, () => this.call('approve-server', server.project, { digest: server.digest, accept_warnings: server.findings.length > 0 }));
+    if (answer !== 'Approve') { return; }
+    await this.busy(`approving ${server.name}...`, () => this.call('approve-server', server.project, { digest: server.digest, accepted }));
     await this.refresh();
     vscode.window.setStatusBarMessage(`$(check) Skillseal: approved ${server.name}`, 5000);
   }
@@ -559,6 +563,7 @@ class App {
       this.noteOpened(await vscode.window.showTextDocument(uri, { preview: true }));
     } catch {
       await vscode.commands.executeCommand('vscode.open', uri); // not text, for example a picture
+      this.openedFiles(skill).add(file);
     }
   }
 
@@ -566,7 +571,10 @@ class App {
     const file = editor?.document.uri.scheme === 'file' ? editor.document.uri.fsPath : undefined;
     for (const skill of file ? this.skills : []) {
       const name = skill.files.find(f => path.join(skill.path, f) === file);
-      if (name) { this.openedFiles(skill).add(name); }
+      if (name && !this.openedFiles(skill).has(name)) {
+        this.openedFiles(skill).add(name);
+        this.reviewing.changed();
+      }
     }
   }
 
@@ -588,38 +596,62 @@ class App {
     }
     const approver = this.status.approver;
     const opened = this.openedFiles(skill);
-    const { message, detail, confirm } = approvalQuestion(skill, approver, opened);
-    // The first button is the default. With warnings, or before reading, that must not be the approval.
-    const seen = opened.has(skill.files[0]);
-    const read = seen ? 'Read Again' : 'Read It First';
-    const answer = await vscode.window.showWarningMessage(message, { modal: true, detail }, ...(seen && !skill.findings.length ? [confirm] : [read, confirm]));
-    if (answer === read) { return this.read(node); }
+    const toRead = unread(skill, opened);
+    if (toRead.length) {
+      const list = toRead.map(f => `• ${printable(f)}`).join('\n');
+      const detail = `Your agent will do what this skill says, so read it before you decide. Still to open:\n${list}\n\nThen choose Approve again. Not sure what it means? Do not approve it: ask someone who knows, or decline it.`;
+      if (await this.confirm(`Read ${skill.name} first`, detail, 'Open It')) { await this.read({ kind: 'file', skill, file: toRead[0] }); }
+      return;
+    }
+    const accepted = await this.answerWarnings(skill, place => this.showLine(skill, place), () => this.decline(node));
+    if (!accepted) { return; }
+    const { message, detail } = approvalQuestion(skill, approver, opened);
+    const confirm = approver === 'team' ? 'Create Key and Approve' : 'Approve';
+    // The first button is the default, and that is never the approval.
+    const answer = await vscode.window.showWarningMessage(message, { modal: true, detail }, 'Read Again', confirm);
+    if (answer === 'Read Again') { return this.read(node); }
     if (answer !== confirm) { return; }
     await this.busy(`approving ${skill.name}...`, () => this.call('approve', skill.project, {
-      path: skill.path, digest: skill.digest, accept_warnings: skill.findings.length > 0, create_key: approver === 'team',
+      path: skill.path, digest: skill.digest, read: [...opened], accepted, create_key: approver === 'team',
     }));
     await this.refresh();
     vscode.window.setStatusBarMessage(`$(check) Skillseal: approved ${skill.name}`, 5000);
   }
 
-  private async approveClean(): Promise<void> {
-    const skills = clean(this.skills);
-    if (!skills.length || this.status?.approver !== 'you') { return; }
-    const listed = skills.slice(0, 15).map(s => `• ${s.name}`).join('\n') + (skills.length > 15 ? `\n• and ${skills.length - 15} more` : '');
-    if (!await this.confirm(`Approve ${count(skills.length, 'skill')} without warnings?`,
-      `${listed}\n\nNo warnings does not mean safe. Only approve skills from a source you trust.`, 'Approve All')) { return; }
-    await this.busy('approving...', async () => {
-      for (const s of skills) { await this.call('approve', s.project, { path: s.path, digest: s.digest }); }
-    });
-    await this.refresh();
+  /** Every kind of warning is its own question. Returns the accepted rules, or nothing after the first doubt. */
+  private async answerWarnings(item: Skill | McpServer, show: (place: { file?: string; line?: number }) => Promise<void>, decline?: () => Promise<void>): Promise<string[] | undefined> {
+    const warnings = warningsOf(item);
+    for (const [i, warning] of warnings.entries()) {
+      await show(warning.places[0]);
+      const { message, detail } = warningQuestion(item.name, warning, i + 1, warnings.length);
+      const answer = await vscode.window.showWarningMessage(message, { modal: true, detail }, 'I Am Not Sure', 'I Expected This');
+      if (answer === 'I Expected This') { continue; }
+      if (answer) {
+        void vscode.window.showInformationMessage(`Skillseal: ${item.name} is not approved. Ask its maker why this is needed` + (decline ? ', or decline it.' : '.'), ...(decline ? ['Decline'] : []))
+          .then(a => { if (a) { void this.guard(decline!); } });
+      }
+      return undefined;
+    }
+    return warnings.map(w => w.rule);
   }
 
-  private async remove(node?: Node): Promise<void> {
+  private async showLine(skill: Skill, place: { file?: string; line?: number }): Promise<void> {
+    if (!place.file) { return; }
+    const at = new vscode.Position(Math.max(0, (place.line ?? 1) - 1), 0);
+    try {
+      await vscode.window.showTextDocument(vscode.Uri.file(path.join(skill.path, place.file)), { preview: true, selection: new vscode.Range(at, at) });
+    } catch { /* not text; the question names the file */ }
+  }
+
+  private async decline(node?: Node): Promise<void> {
     const skill = this.skillOf(node);
-    if (!skill || !await this.confirm(`Take ${skill.name} away from your agents?`, 'The skill moves to the folder .skillseal/removed in your home folder. Nothing is deleted.', 'Remove')) { return; }
-    const { moved_to } = await this.call<{ moved_to: string }>('remove', skill.project, { path: skill.path });
+    if (!skill) { return; }
+    const detail = 'Your agents can no longer use it. The skill moves to the folder .skillseal/removed in your home folder, and Skillseal remembers that you declined this version.'
+      + (skill.in_project ? '\n\nIt is part of this project. If you share the project with Git, this shows up as a deleted folder.' : '');
+    if (!await this.confirm(`Decline ${skill.name}?`, detail, 'Decline')) { return; }
+    const { moved_to } = await this.call<{ moved_to: string }>('decline', skill.project, { path: skill.path });
     await this.refresh();
-    void vscode.window.showInformationMessage(`Skillseal: removed ${skill.name}. It is now in ${shown(moved_to)}`);
+    void vscode.window.showInformationMessage(`Skillseal: declined ${skill.name}. It is now in ${shown(moved_to)}`);
   }
 
   private async blockingOn(): Promise<void> {

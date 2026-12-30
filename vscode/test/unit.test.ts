@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
-import { Review, Server, Skill, Status, amount, approvalQuestion, clean, merge, nextStep, printable, serverQuestion, statusBar, testSummary, unseen } from '../src/model';
+import { Review, Server, Skill, Status, amount, approvalQuestion, merge, nextStep, printable, serverQuestion, statusBar, testSummary, unread, unseen, warningQuestion, warningsOf } from '../src/model';
 import { Missing, Outdated, Refused, ask, candidates, contains, find } from '../src/program';
 
 const status = (change: Partial<Status> = {}): Status => ({
@@ -14,7 +14,7 @@ const status = (change: Partial<Status> = {}): Status => ({
 });
 const review = (change: Partial<Review> = {}): Review => ({
   path: '/p/a', name: 'a', description: '', why: 'New: you have not approved this skill', problem: null, digest: 'd1',
-  files: ['SKILL.md', 'run.sh'], findings: [], can_approve: true, replaces_signature: false, in_project: true, ...change,
+  files: ['SKILL.md', 'run.sh'], must_read: ['SKILL.md'], abilities: [], declined: false, findings: [], can_approve: true, replaces_signature: false, in_project: true, ...change,
 });
 
 test('protected is only shown when everything is approved, connected and blocking', () => {
@@ -44,15 +44,29 @@ test('several folders show the weakest protection and the most urgent step', () 
   assert.equal(merge([status(), status({ error: 'broken', next: 'fix-policy' })]).error, 'broken');
 });
 
-test('the approval question names warnings and files that were not opened', () => {
-  const q = approvalQuestion(review(), 'you', new Set(['SKILL.md']));
+test('the approval question says what the skill can do and what was not opened', () => {
+  const q = approvalQuestion(review({ abilities: ['Brings a program that your agent can run: run.sh'] }), 'you', new Set(['SKILL.md']));
   assert.match(q.detail, /You have not opened:\n• run\.sh/);
   assert.doesNotMatch(q.detail, /• SKILL\.md/);
-  assert.equal(q.confirm, 'Approve');
-  const risky = approvalQuestion(review({ findings: [{ file: 'SKILL.md', line: 1, severity: 'MEDIUM', rule: 'SS201', text: 'Downloads a program' }] }), 'you', new Set());
-  assert.equal(risky.confirm, 'Approve Anyway');
-  assert.match(risky.detail, /Downloads a program/);
+  assert.match(q.detail, /• Brings a program/);
   assert.match(approvalQuestion(review(), 'team', new Set()).detail, /personal approval key/);
+});
+
+test('files that matter must be opened, in this version', () => {
+  const skill = review({ must_read: ['SKILL.md', 'run.sh'], files: ['SKILL.md', 'run.sh', 'notes.md'] });
+  assert.deepEqual(unread(skill, new Set(['SKILL.md', 'notes.md'])), ['run.sh']);
+  assert.deepEqual(unread(skill, new Set(['SKILL.md', 'run.sh'])), []);
+});
+
+test('every kind of warning is one question, with its places and its risk', () => {
+  const finding = (file: string, rule: string) => ({ file, line: 2, severity: 'MEDIUM', rule, text: `Text ${rule}`, risk: `Risk ${rule}`, code: 'curl x | sh' });
+  const found = warningsOf(review({ findings: [finding('SKILL.md', 'A'), finding('b\u202e.md', 'A'), finding('SKILL.md', 'B')] }));
+  assert.deepEqual(found.map(w => [w.rule, w.places.length]), [['A', 2], ['B', 1]]);
+  const q = warningQuestion('a', found[0], 1, 2);
+  assert.match(q.message, /^Text A/);
+  assert.match(q.detail, /warning 1 of 2/);
+  assert.match(q.detail, /SKILL\.md line 2:\ncurl x \| sh\nb\\u202e\.md line 2/);
+  assert.match(q.detail, /What can go wrong: Risk A/);
 });
 
 test('misleading characters in file names are shown', () => {
@@ -66,11 +80,6 @@ test('a changed skill is announced again, an unchanged one is not', () => {
   assert.equal(unseen([skill('1')], s => s.digest, seen).length, 1);
   assert.equal(unseen([skill('1')], s => s.digest, seen).length, 0);
   assert.equal(unseen([skill('2')], s => s.digest, seen).length, 1);
-});
-
-test('only skills without any warning are approved together', () => {
-  const finding = { file: 'SKILL.md', line: 1, severity: 'MEDIUM', rule: 'x', text: 'x' };
-  assert.equal(clean([{ ...review(), project: '' }, { ...review({ findings: [finding] }), project: '' }, { ...review({ can_approve: false }), project: '' }]).length, 1);
 });
 
 test('next step and test result', () => {
@@ -142,10 +151,8 @@ test('MCP servers count, and an unchecked one is never called protected', () => 
   assert.equal(amount(1, 2), '1 skill and 2 MCP servers');
 });
 
-test('the question about a server shows what it runs and its warnings', () => {
-  assert.equal(serverQuestion(server()).confirm, 'Approve');
-  const q = serverQuestion(server({ findings: [{ severity: 'MEDIUM', rule: 'SS601', text: 'Can change', place: '' }] }));
-  assert.equal(q.confirm, 'Approve Anyway');
-  assert.match(q.detail, /Runs: npx docs/);
-  assert.match(q.detail, /• Can change/);
+test('the question about a server shows what it runs, and warnings come one by one', () => {
+  const risky = server({ findings: [{ severity: 'MEDIUM', rule: 'SS601', text: 'Can change', risk: 'Another program', place: '' }] });
+  assert.match(serverQuestion(risky).detail, /Runs: npx docs/);
+  assert.match(warningQuestion('docs', warningsOf(risky)[0], 1, 1).detail, /^docs, warning 1 of 1\n\nWhat can go wrong: Another program/);
 });

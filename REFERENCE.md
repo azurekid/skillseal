@@ -352,6 +352,7 @@ Example ([`examples/policies/user-policy.json`](examples/policies/user-policy.js
 | `skill_roots` | Extra folders to search for skills. |
 | `allow_repo_signers` | Let a repository's `.skillseal/policy.json` add signers. Default `false`. |
 | `require_ca_issued` | Require CA-issued signing certificates or Sigstore. Reject raw-key signatures, self-issued signing certificates, and CA certificates used as signing certificates. Default `false`; only the authoritative policy controls this requirement. |
+| `allow_personal_approvals` | Whether a person may add a personal approval key and approve skills for their own computer. Default `true`. See [let only the organization approve skills](ADMINISTRATION.md#let-only-the-organization-approve-skills). |
 | `check_mcp_servers` | Also require approval for [MCP servers](#mcp-servers). Default `false`; new personal setups turn it on. Only the authoritative policy controls this. |
 | `approved_mcp_servers` | Object mapping digests to `name`, `source` and `summary`. Written by `skillseal mcp approve`. Only the digest decides; the rest is for display. Default `{}`. |
 | `revoked_skills` | Object mapping lowercase `skillseal digest` SHA256 content identifiers to nonempty incident reasons. Default `{}`. Only the authoritative policy supplies these denials; repository layers cannot add or clear them. |
@@ -526,15 +527,21 @@ have a setup confirmation.
 * `skillseal editor` is the interface for editor extensions. It reads one JSON request from
   stdin, such as `{"action": "status", "project": "/full/path"}`, and prints one JSON answer with
   `protocol`, `ok` and, when refused, `message`. Actions: `status`, `reviews`, `setup`, `protect`,
-  `approve`, `remove`, `approve-server`, `check-servers`, `blocking`, `test` and `uninstall`. `approve` needs the `digest` from `reviews` and
-  refuses HIGH and CRITICAL findings. The editor must ask the user before it changes anything.
+  `approve`, `decline`, `approve-server`, `check-servers`, `blocking`, `test` and `uninstall`. `approve` needs the `digest` from `reviews`,
+  `read` (the opened files, at least `must_read`) and `accepted` (the rule of every warning the user accepted).
+  It refuses HIGH and CRITICAL findings, whatever the editor sends. The editor must ask the user before it changes anything.
 * **Set up** creates an EC P-256 key in `~/.skillseal-authorities`, trusts it in the user
   policy and installs user hooks, after one confirmation. If one file cannot be written,
   none are changed. New policies start in audit mode; existing ones keep their mode, signers
   and revocations and are backed up. Managed system policies are never changed.
 * **Review** scans locally without running or uploading anything. HIGH and CRITICAL findings
-  cannot be approved; MEDIUM findings need a second confirmation. A skill that changes while
+  cannot be approved; every kind of MEDIUM finding is a separate question. Approving is possible after opening
+  `SKILL.md`, scripts and files with findings (at most 10 files); after a change, `SKILL.md` and the changed
+  files. This shows that files were opened, not that they were understood. There is no way to approve several
+  skills at once. A skill that changes while
   you review it is refused. Each signature is verified against the effective policy.
+* **Decline** moves a skill to `~/.skillseal/removed` and notes its digest in `~/.skillseal/declined.json`. The
+  note is a reminder: it never allows a skill, and an approval deletes it.
 * **Approve with a certificate, Sigstore or another key** under **More** offers the other
   signing methods. A failed or rejected scan there removes the skill's previous approval, and
   an existing key or certificate is never trusted automatically.
@@ -544,7 +551,8 @@ skillseal [menu] [--plain]             # interactive terminal only
 skillseal demo                         # isolated embedded signature demonstration
 skillseal setup      [--bundle TEAM.zip] [--agent NAME] [--project DIR] [--yes]
 skillseal setup organization [--name NAME] [--repository OWNER/REPO] [--branch main]
-                            [--upload-secret] [--private-key ORIGINAL.pem] [--project DIR] [--yes]
+                            [--upload-secret] [--private-key ORIGINAL.pem] [--no-personal-approvals]
+                            [--project DIR] [--yes]
 skillseal setup enforce [--agent NAME] [--project DIR] [--yes]
 skillseal init       [--scope user|repo] [--mode enforce|warn|audit] [--github-workflow REF ...] [--identity ID --issuer URL]
                      [--reusable-workflow REF] [--public-key PEM] [--certificate-chain PEM ...] [--require-ca-issued] [--force]
@@ -589,7 +597,8 @@ Team packages use format `skillseal-team-v1`: a ZIP containing exactly
 organization and SHA256 of the public PEM file. The policy must be audit mode,
 disallow repository signers, and contain exactly that single P-256 key, named
 with the organization. The public key must use canonical SubjectPublicKeyInfo
-PEM with no trailing content. No roots, extra signers, scripts, private keys or policy
+PEM with no trailing content. The only optional setting is
+`allow_personal_approvals: false`. No roots, extra signers, scripts, private keys or policy
 overrides can be imported. Packages larger than 3 MiB or with entries larger
 than 1 MiB, duplicate/unexpected names, encryption or symlinks are rejected.
 Entries are read as data, never extracted or executed.

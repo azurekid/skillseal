@@ -86,6 +86,8 @@ class Policy:
     sources: list[str] = field(default_factory=list)
     revoked_skills: dict[str, str] = field(default_factory=dict)
     require_ca_issued: bool = False
+    # False: only the organization's own keys approve skills. Nobody can add a personal key.
+    allow_personal_approvals: bool = True
     # MCP servers. Never taken from a repository policy: a project may not approve its own servers.
     check_mcp_servers: bool = False
     approved_mcp_servers: dict[str, dict] = field(default_factory=dict)
@@ -192,6 +194,9 @@ def _layer(data: dict, path: Path) -> Policy:
             raise PolicyError(f"{path}: revoked_skills keys must be lowercase SHA256 hex digests")
         if not isinstance(reason, str) or not reason.strip():
             raise PolicyError(f"{path}: each revoked_skills entry needs a nonempty reason")
+    personal = data.get("allow_personal_approvals", True)
+    if not isinstance(personal, bool):
+        raise PolicyError(f"{path}: allow_personal_approvals must be true or false")
     check_mcp = data.get("check_mcp_servers", False)
     if not isinstance(check_mcp, bool):
         raise PolicyError(f"{path}: check_mcp_servers must be true or false")
@@ -209,6 +214,7 @@ def _layer(data: dict, path: Path) -> Policy:
         sources=[str(path)],
         revoked_skills=dict(revoked),
         require_ca_issued=require_ca_issued,
+        allow_personal_approvals=personal,
         check_mcp_servers=check_mcp,
         approved_mcp_servers=dict(servers),
     )

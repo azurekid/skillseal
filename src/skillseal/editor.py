@@ -3,7 +3,8 @@
 `skillseal editor` reads a JSON object from stdin and prints a JSON object. It offers what
 the start screen offers, through the same functions, so an editor cannot approve what the
 start screen would refuse. The editor must ask the user before every action that changes
-something; `accept_warnings` and `create_key` record two of those answers.
+something. `read` lists the files the user opened, `accepted` the rules of the warnings the user
+accepted one by one, and `create_key` that the user wants a personal key. Without them, nothing is approved.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from pathlib import Path
 from . import __version__, mcp, menu, status as state
 from .cleanup import remove_everything
 from .doctor import FAIL, diagnose
-from .review import PLAIN, Review, look_at
+from .review import PLAIN, RISKS, UNKNOWN_RISK, Review, look_at, remember
 from .scan import ScanError
 from .setup import SetupError, _apply
 from .sign import SignError
@@ -26,18 +27,19 @@ PROTOCOL = 1
 
 
 def _review(review: Review, project: Path) -> dict:
-    findings = []
+    findings, texts = [], {}
     for finding in review.warnings:
-        try:
-            name = finding.path.relative_to(review.path).as_posix()
-        except ValueError:
-            name = finding.path.name
+        name = review.place(finding)
+        lines = texts.setdefault(name, review.text(name))
         findings.append({"file": name, "line": finding.line, "severity": finding.severity, "rule": finding.rule,
-                         "text": PLAIN.get(finding.rule, printable(finding.description, 200))})
+                         "text": PLAIN.get(finding.rule, printable(finding.description, 200)),
+                         "risk": RISKS.get(finding.rule, UNKNOWN_RISK),
+                         "code": lines[finding.line - 1].strip()[:300] if 0 < finding.line <= len(lines) else ""})
     return {
         "path": str(review.path), "name": printable(review.name), "description": printable(review.description, 300),
         "why": printable(review.why, 300), "problem": printable(review.problem, 300) or None, "digest": review.digest,
-        "files": review.files, "findings": findings, "can_approve": review.can_approve,
+        "files": review.files, "must_read": review.must_read, "abilities": review.abilities, "declined": bool(review.declined),
+        "findings": findings, "can_approve": review.can_approve,
         "replaces_signature": review.replaces_signature, "in_project": state.in_project(str(review.path), project),
     }
 
@@ -48,7 +50,7 @@ def _approver(now: state.Status) -> str:
         return "nobody"
     if menu._can_approve(now):
         return "you"
-    return "organization" if now.managed or now.policy.require_ca_issued else "team"
+    return "organization" if menu._only_organization(now) else "team"
 
 
 def _status(now: state.Status, _: dict) -> dict:
@@ -63,7 +65,7 @@ def _server(checked: mcp.Checked, now: state.Status) -> dict:
         "agents": [state.LABELS.get(a, a) for a in server.agents], "why": printable(checked.why, 600),
         "summary": mcp.summary(server), "status": checked.status, "digest": checked.digest,
         "details": [{"label": label, "value": value} for label, value in mcp.details(server)] if not server.problem else [],
-        "findings": [{"severity": w.severity, "rule": w.rule, "text": w.text, "place": printable(w.place)} for w in found],
+        "findings": [{"severity": w.severity, "rule": w.rule, "text": w.text, "risk": mcp.RISKS.get(w.rule) or RISKS.get(w.rule, UNKNOWN_RISK), "place": printable(w.place)} for w in found],
         "can_approve": not server.problem and not mcp.refused(found) and not now.managed,
         "remove": printable(mcp.how_to_remove(server)),
     }
@@ -111,14 +113,20 @@ def _protect(now: state.Status, request: dict) -> dict:
     return _check(agents, now.project)
 
 
+def _strings(request: dict, name: str) -> set[str]:
+    value = request.get(name)
+    return {v for v in value if isinstance(v, str)} if isinstance(value, list) else set()
+
+
 def _approve(now: state.Status, request: dict) -> dict:
     review = _waiting(now, request)
     if review.digest != request.get("digest") or not review.digest:
         raise SetupError(f"{review.name} changed while you were reviewing it. Review it again.")
     if not review.can_approve:
         raise SetupError(review.problem or "Skillseal will not approve this skill: it has serious warnings.")
-    if review.warnings and request.get("accept_warnings") is not True:
-        raise SetupError("This skill has warnings. Confirm them before approving.")
+    not_ready = review.not_ready(_strings(request, "read"), _strings(request, "accepted"))
+    if not_ready:
+        raise SetupError(not_ready)
     approver = _approver(now)
     if approver in ("nobody", "organization"):
         raise SetupError("Your organization decides which skills are approved. Ask your administrator."
@@ -142,8 +150,8 @@ def _approve_server(now: state.Status, request: dict) -> dict:
     checked = next((c for c in now.waiting_servers if c.digest and c.digest == request.get("digest")), None)
     if checked is None:
         raise SetupError("This MCP server changed or is no longer waiting for approval. Review it again.")
-    if mcp.warnings(checked.server) and request.get("accept_warnings") is not True:
-        raise SetupError("This MCP server has warnings. Confirm them before approving.")
+    if {w.rule for w in mcp.warnings(checked.server)} - _strings(request, "accepted"):
+        raise SetupError("This MCP server has warnings. Answer each of them before approving.")
     mcp.approve(checked)  # refuses serious warnings, changes and managed computers
     return {}
 
@@ -155,8 +163,8 @@ def _servers(now: state.Status, request: dict) -> dict:
     return {}
 
 
-def _remove(now: state.Status, request: dict) -> dict:
-    return {"moved_to": str(menu._put_aside(_waiting(now, request).path))}
+def _decline(now: state.Status, request: dict) -> dict:
+    return {"moved_to": str(menu._decline(_waiting(now, request)))}
 
 
 def _blocking(now: state.Status, request: dict) -> dict:
@@ -187,7 +195,7 @@ def _check(agents: list[str], project: Path) -> dict:
 
 
 ACTIONS = {"status": _status, "reviews": _reviews, "setup": _setup, "protect": _protect, "approve": _approve,
-           "approve-server": _approve_server, "check-servers": _servers, "remove": _remove, "blocking": _blocking, "test": _test}
+           "approve-server": _approve_server, "check-servers": _servers, "decline": _decline, "blocking": _blocking, "test": _test}
 
 
 def answer(request: object) -> dict:

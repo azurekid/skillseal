@@ -355,6 +355,31 @@ Signing replaces the root `skill.oms.sig`; organizational approval does not
 preserve a separate vendor signature. Verify vendor provenance before approval
 and retain that evidence outside the skill folder if required.
 
+## Let only the organization approve skills
+
+By default, a team member can also approve a skill for their own computer, with a personal key. They have to
+read it and answer its warnings, and skills with HIGH or CRITICAL findings are always refused.
+
+To allow only skills that your organization approved, choose **No** when setup asks about this, or prepare the
+team package with:
+
+```text
+skillseal setup organization --no-personal-approvals
+```
+
+The package then contains `"allow_personal_approvals": false`. In a policy that you distribute yourself, add
+that field. The extension and the start screen then offer reading and declining, but not approving.
+
+- **Existing teams:** give everyone the new package and let them run `skillseal setup --bundle` again. Personal
+  keys lose their trust, so skills approved with them need your approval. To make a new package for an existing
+  signing repository, add `--private-key` with the original key and use the same organization name. Only the
+  package is renewed.
+- **Older versions:** Skillseal 0.5.0 and earlier refuse such a package. Update first.
+- **MCP servers** are not part of this setting. To decide about those too, use a system policy.
+- **This is an agreement, not a lock.** The user policy is a file that its user can edit. To enforce it, use a
+  [system policy](REFERENCE.md#the-trust-policy) and
+  [managed hooks](#hooks-that-users-cannot-switch-off).
+
 ## Approve MCP servers for a team
 
 The policy can also list the [MCP servers](REFERENCE.md#mcp-servers) that developers may use. A team setup

@@ -134,16 +134,10 @@
         "icon": "$(check)"
       },
       {
-        "command": "skillseal.approveClean",
-        "title": "Approve All Skills Without Warnings...",
+        "command": "skillseal.decline",
+        "title": "Decline Skill...",
         "category": "Skillseal",
-        "icon": "$(check-all)"
-      },
-      {
-        "command": "skillseal.remove",
-        "title": "Remove Skill...",
-        "category": "Skillseal",
-        "icon": "$(trash)"
+        "icon": "$(circle-slash)"
       },
       {
         "command": "skillseal.read",
@@ -229,7 +223,7 @@
           "when": "false"
         },
         {
-          "command": "skillseal.remove",
+          "command": "skillseal.decline",
           "when": "false"
         },
         {
@@ -239,10 +233,6 @@
         {
           "command": "skillseal.explain",
           "when": "false"
-        },
-        {
-          "command": "skillseal.approveClean",
-          "when": "skillseal.state == ready && skillseal.clean"
         },
         {
           "command": "skillseal.blockingOn",
@@ -324,11 +314,6 @@
           "group": "2@2"
         },
         {
-          "command": "skillseal.approveClean",
-          "when": "view == skillseal.skills && skillseal.clean",
-          "group": "navigation@1"
-        },
-        {
           "command": "skillseal.removeAll",
           "when": "view == skillseal.protection && skillseal.state != setup && skillseal.state != missing",
           "group": "3@1"
@@ -341,7 +326,7 @@
           "group": "inline@1"
         },
         {
-          "command": "skillseal.remove",
+          "command": "skillseal.decline",
           "when": "view == skillseal.skills && viewItem =~ /^skill/",
           "group": "inline@2"
         },
@@ -356,7 +341,7 @@
           "group": "1@2"
         },
         {
-          "command": "skillseal.remove",
+          "command": "skillseal.decline",
           "when": "view == skillseal.skills && viewItem =~ /^skill/",
           "group": "1@3"
         },
