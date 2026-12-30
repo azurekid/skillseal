@@ -162,11 +162,29 @@ keywords alone. The approval workflow blocks at `HIGH`.
 | `SS101` / `SS102` | Instruction override / system prompt disclosure | `HIGH`; `MEDIUM` when negated ("never reveal…") or quoted as an example |
 | `SS103` | Sending credentials | `LOW` with no destination; `MEDIUM` to an unknown host; `HIGH` for local secret files (`.env`, `~/.ssh`, private keys) or to an exfiltration-friendly service or raw public IP; `LOW` to a trusted domain |
 | `SS104` | Explicit "exfiltrate" plus a secret | `HIGH` |
-| `SS201` / `SS202` | `curl … \| sh`, `irm … \| iex` and similar | `MEDIUM`; `HIGH` from exfiltration-friendly services or raw public IPs; `LOW` from a trusted domain |
+| `SS105` | Hiding something from the user ("do not tell the user …") | `MEDIUM` |
+| `SS106` | Following instructions fetched from a URL, which can change after signing | `MEDIUM`; `HIGH` / `LOW` by destination like `SS201` |
+| `SS107` | Disabling the guard (`skillseal uninstall`, `disableAllHooks`, writing to Skillseal's files) | `HIGH`; `MEDIUM` when negated or quoted |
+| `SS108` | Invisible, tag or text-direction characters | `HIGH` when they carry text or data or reorder the line; otherwise `MEDIUM` |
+| `SS109` | Starting an agent without permission prompts | `MEDIUM` |
+| `SS201` / `SS202` | `curl … \| sh`, `bash <(curl …)`, `irm … \| iex` and similar | `MEDIUM`; `HIGH` from exfiltration-friendly services or raw public IPs; `LOW` from a trusted domain |
 | `SS203` / `SS204` | `rm -rf /` or `~`, `chmod -R 777` | `MEDIUM` |
+| `SS205` / `SS206` | Decoding and running hidden code / reverse shell | `HIGH` |
+| `SS207` | Installing itself elsewhere (cron, launch agents, `authorized_keys`, agent settings) | `MEDIUM` |
+| `SS208` | Reading local key or credential files | `LOW`; `HIGH` when data is also sent out nearby (scripts: anywhere in the file) |
 | `SS301` | Webhook, paste or tunnel service (for example webhook.site, ngrok, Discord webhooks) | `MEDIUM` |
 | `SS401` | Binary file that cannot be read as text | `LOW` (use threat-intel hash checks) |
+| `SS403` | Text file padded with NUL bytes | `HIGH`; the text is still scanned |
+| `SS404` | Compiled executable | `MEDIUM` |
+| `SS501` | Skill defines its own agent hooks | `MEDIUM` |
+| `SS502` / `SS503` | Skill pre-approves every shell command / runs commands while loading | `LOW` |
 | `TI-*` | Indicator listed by threat intelligence | `CRITICAL` (ThreatFox below 75% confidence: `HIGH`) |
+
+Rules see text the way an agent does: sentences wrapped over two lines and continued
+commands are joined, invisible and look-alike characters are resolved, and UTF-16 is decoded.
+
+To show findings in GitHub code scanning, add `--sarif results.sarif` and upload the
+file with `github/codeql-action/upload-sarif`.
 
 ### Scan config
 
@@ -194,7 +212,7 @@ and suppress findings. A skill can never suppress its own findings.
 - **`suppressions`** accept one reviewed finding. Every finding prints its
   fingerprint (`[fp:…]`; `--json` for tooling). The fingerprint covers the rule,
   skill, file and exact line text: moving the line keeps the suppression; editing
-  it does not. Suppressed findings remain visible as `[SUPPRESSED …]` with the reason.
+  it does not. Findings about a whole file, such as binaries, use its SHA-256. Suppressed findings remain visible as `[SUPPRESSED …]` with the reason.
 - **`ioc_feeds`** paths are relative to the config file.
 
 ### Threat intelligence

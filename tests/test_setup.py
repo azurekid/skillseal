@@ -464,11 +464,12 @@ def test_invalid_repo_and_branch_cannot_create_authority(tmp_path, monkeypatch):
 
 def test_cli_join_then_real_guard_rejects_edit(bundle, tmp_path, keys, monkeypatch):
     monkeypatch.setenv("PATH", sysconfig.get_path("scripts") + os.pathsep + os.environ["PATH"])
-    skill = make_skill(tmp_path / ".github/skills")
+    project = tmp_path / "project"
+    skill = make_skill(project / ".github/skills")
     sign_skill(skill, method="key", private_key=keys[0])
 
     def cli(*args):
-        return subprocess.run([sys.executable, "-m", "skillseal", *args], cwd=tmp_path,
+        return subprocess.run([sys.executable, "-m", "skillseal", *args], cwd=project,
                               capture_output=True, text=True)
 
     result = cli("setup", "--bundle", str(bundle), "--yes")
@@ -483,10 +484,13 @@ def test_cli_join_then_real_guard_rejects_edit(bundle, tmp_path, keys, monkeypat
         args = ["sh", "-c", handler["bash"]]
 
     def guard():
-        return subprocess.run(args, input=json.dumps({"cwd": str(tmp_path)}),
+        return subprocess.run(args, input=json.dumps({"cwd": str(project)}),
                               capture_output=True, text=True)
 
     assert guard().returncode == 0
+    result = cli("doctor", "--agent", "copilot")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "copilot: user hook blocks an unsigned skill" in result.stdout
     (skill / "SKILL.md").write_text("Edited after approval.")
     assert guard().returncode != 0
 

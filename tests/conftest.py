@@ -18,6 +18,7 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(home / ".cache"))
     monkeypatch.delenv("SKILLSEAL_POLICY", raising=False)
     monkeypatch.delenv("SKILLSEAL_SCANNER", raising=False)
+    monkeypatch.setattr(policy_mod, "_real_home", lambda: home.resolve())
     monkeypatch.setattr(policy_mod, "system_policy_path", lambda: tmp_path / "no-system-policy.json")
     return home
 

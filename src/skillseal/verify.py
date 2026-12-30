@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import SIGNATURE_FILE, SKILL_FILE, cache
-from .policy import Policy, Signer
+from .policy import Policy, PolicyError, Signer
 
 MAX_FILES = 2000
 MAX_BYTES = 64 * 1024 * 1024
@@ -69,7 +69,14 @@ def _walk(root: Path) -> tuple[list[str], list[str]]:
     files: list[str] = []
     problems: list[str] = []
     total = 0
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+
+    def unreadable(exc: OSError) -> None:
+        # os.walk skips folders it cannot list; unseen files must not count as verified.
+        name = exc.filename or ""
+        shown = Path(name).relative_to(root).as_posix() if name and Path(name).is_relative_to(root) else name
+        problems.append(f"cannot read folder: {shown or '.'}")
+
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=unreadable):
         rel_dir = Path(dirpath).relative_to(root)
         for name in list(dirnames):
             p = Path(dirpath) / name
@@ -188,6 +195,17 @@ def _short_error(exc: Exception) -> str:
 
 
 def verify_skill(skill_dir: Path, policy: Policy, use_cache: bool = True) -> Result:
+    """Verify one folder. A malformed skill is an INVALID result, never an exception,
+    so it cannot hide the results of the other skills. Policy problems still raise."""
+    try:
+        return _verify_skill(skill_dir, policy, use_cache)
+    except PolicyError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - fail closed on anything unexpected
+        return Result(str(skill_dir), INVALID, reasons=[f"cannot verify: {type(exc).__name__}: {exc}"])
+
+
+def _verify_skill(skill_dir: Path, policy: Policy, use_cache: bool) -> Result:
     shown = str(skill_dir)
     try:
         real = skill_dir.resolve(strict=True)
@@ -211,11 +229,13 @@ def verify_skill(skill_dir: Path, policy: Policy, use_cache: bool = True) -> Res
         ser = pred.get("serialization", {})
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return Result(shown, INVALID, reasons=[f"unreadable signature: {exc}"])
+    if not isinstance(ser, dict) or not isinstance(ser.get("ignore_paths", []), list):
+        return Result(shown, INVALID, reasons=["unreadable signature: malformed serialization section"])
     if ser.get("method") != "files":
         return Result(shown, INVALID, reasons=[f"serialization method must be 'files', got {ser.get('method')!r}"])
     if ser.get("allow_symlinks") is not False:
         return Result(shown, INVALID, reasons=["signature allows symlinks"])
-    if ser.get("hash_type") not in ALLOWED_HASHES:
+    if not isinstance(ser.get("hash_type"), str) or ser["hash_type"] not in ALLOWED_HASHES:
         return Result(shown, INVALID, reasons=[f"hash type {ser.get('hash_type')!r} not allowed"])
 
     raw_ignored = [str(p) for p in ser.get("ignore_paths", [])]

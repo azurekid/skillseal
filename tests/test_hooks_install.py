@@ -155,7 +155,7 @@ def test_install_is_idempotent_and_keeps_other_hooks(tmp_path):
     assert data["permissions"] == {"deny": ["Bash(rm *)"]}
     pre = data["hooks"]["PreToolUse"]
     assert pre[0] == other and len(pre) == 2
-    assert pre[1]["hooks"][0]["command"] == "skillseal hook claude PreToolUse || exit 2"
+    assert pre[1]["hooks"][0]["command"] == "PYTHONPATH= PYTHONHOME= skillseal hook claude PreToolUse || exit 2"
     assert pre[1]["hooks"][0]["onFailure"] == "block"
     assert len(data["hooks"]["SessionStart"]) == 1
 

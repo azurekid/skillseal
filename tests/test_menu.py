@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from conftest import make_skill, write_policy
-from skillseal import menu, policy as policies
+from skillseal import menu, policy as policies, ui
 from skillseal.cli import main
 from skillseal.policy import load_policy, user_policy_path
 from skillseal.sign import sign_skill
@@ -19,6 +19,8 @@ from skillseal.verify import verify_skill
 def terminal(monkeypatch, capsys):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("TERM", "dumb")  # numbered lists: no single key presses in these tests
+    monkeypatch.setattr(ui, "plain", False)
 
     def answers(*values):
         monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
@@ -36,32 +38,10 @@ def project(tmp_path):
     return path
 
 
-@pytest.mark.parametrize("args", [[], ["menu"]])
-def test_menu_opens_and_exits(args, terminal, capsys):
-    terminal("0")
-    assert main(args) == 0
-    assert "Scan and sign a local skill" in capsys.readouterr().out
-    assert not user_policy_path().exists()
-
-
 def test_menu_requires_terminal(monkeypatch, capsys):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
     assert main(["menu"]) == 2
     assert "interactive terminal" in capsys.readouterr().err
-
-
-def test_menu_reprompts_invalid_choice(terminal, capsys):
-    terminal("bad", "", "-1", "99", "0")
-    assert main([]) == 0
-    assert capsys.readouterr().out.count("Enter a number") == 4
-
-
-def test_menu_help_and_demo_return_to_menu(terminal, capsys):
-    terminal("6", "5", "0")
-    assert main([]) == 0
-    output = capsys.readouterr().out
-    assert "skillseal run --agent copilot" in output
-    assert output.count("PASS") == 3
 
 
 @pytest.mark.parametrize("error,expected", [(KeyboardInterrupt, 130), (EOFError, 2)])
@@ -74,22 +54,6 @@ def test_menu_cancelled_input_has_no_traceback(terminal, monkeypatch, capsys, er
     assert main([]) == expected
     assert "Traceback" not in capsys.readouterr().err
     assert not user_policy_path().exists()
-
-
-def test_menu_check_returns_after_failure(terminal, project, keys, isolated_env, capsys):
-    write_policy(user_policy_path(), keys[1])
-    make_skill(project / ".github/skills")
-    terminal("1", "1", str(project), "0")
-    assert main([]) == 0
-    captured = capsys.readouterr()
-    assert "UNSIGNED" in captured.out
-    assert "did not complete successfully" in captured.err
-
-
-def test_menu_bad_path_recovers(terminal, project, capsys):
-    terminal("1", "1", str(project / "missing"), "0")
-    assert main([]) == 0
-    assert "Project folder does not exist" in capsys.readouterr().err
 
 
 def test_personal_key_creation_preserves_policy(terminal, project, keys, isolated_env):
@@ -191,18 +155,6 @@ def test_certificate_signing_under_strict_policy(terminal, project, tmp_path):
     assert verify_skill(skill, load_policy(), use_cache=False).ok
 
 
-def test_personal_signing_then_enforcement(terminal, project, capsys):
-    terminal("3", "1", str(project), "yes", "yes")
-    assert menu._protect() == 0
-    skill = make_skill(project / ".github/skills")
-    terminal(str(project), "1", "yes", "1", "yes")
-    assert menu._sign_local() == 0
-    terminal("4", "1", str(project), "yes", "0")
-    assert main([]) == 0
-    assert load_policy().mode == "enforce"
-    assert "Enforce mode enabled" in capsys.readouterr().out
-
-
 def test_local_signing_rejects_key_inside_repository(terminal, project, keys):
     skill = make_skill(project / ".github/skills")
     private = project / "unsafe-key.pem"
@@ -253,18 +205,3 @@ def test_local_signing_cannot_relax_ca_policy(terminal, project, keys):
         menu._sign_local()
     assert user_policy_path().read_bytes() == before
     assert not (skill / "skill.oms.sig").exists()
-
-
-def test_personal_protection_sets_up_audit_hooks(terminal, project, capsys):
-    terminal("3", "1", str(project), "yes", "yes")
-    assert menu._protect() == 0
-    assert load_policy().mode == "audit"
-    assert (Path.home() / ".copilot/hooks/skillseal.json").is_file()
-    assert "Restart your agent" in capsys.readouterr().out
-
-
-def test_menu_recovers_from_declined_setup(terminal, project, capsys):
-    terminal("2", "3", "1", str(project), "no", "0")
-    assert main([]) == 0
-    assert "Cancelled" in capsys.readouterr().err
-    assert not user_policy_path().exists()

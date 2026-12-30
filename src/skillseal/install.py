@@ -6,12 +6,23 @@ import json
 import os
 import re
 import shlex
+import shutil
+import sys
 from pathlib import Path
 
 MARK = "skillseal hook"
 TIMEOUT = 60
 _OURS = re.compile(r"skillseal(?:\.exe)?['\"]? hook ", re.IGNORECASE)
 _EXE_NAME = re.compile(r"(?:^|[\\/])skillseal(?:\.exe)?$", re.IGNORECASE)
+
+
+def default_exe() -> str:
+    """The program that hooks should call: this installation, by absolute path."""
+    if getattr(sys, "frozen", False):  # standalone build: point hooks at this binary
+        return sys.executable
+    # Agents started from a desktop launcher often lack ~/.local/bin on PATH, so use an absolute path.
+    found = shutil.which("skillseal")
+    return os.path.abspath(found) if found else "skillseal"
 
 
 def _cmd(exe: str, agent: str, event: str, guard: bool, shell: str = "sh") -> str:
@@ -25,6 +36,9 @@ def _cmd(exe: str, agent: str, event: str, guard: bool, shell: str = "sh") -> st
         quoted = f'"{exe}"' if exe != "skillseal" else exe
     else:
         quoted = shlex.quote(exe) if exe != "skillseal" else exe
+        # Agents hand project-defined variables to hooks. PYTHONPATH could replace skillseal's
+        # own modules with the project's; a standalone build ignores both variables.
+        quoted = f"PYTHONPATH= PYTHONHOME= {quoted}"
     # A crash or missing binary must block, not allow: map any failure to exit 2.
     return f"{quoted} {args} || exit 2" if guard else f"{quoted} {args}"
 
@@ -147,7 +161,7 @@ OPENCODE_PLUGIN = """\
 // Written by `skillseal install opencode`. Errors also block (fail closed).
 import { execFile } from "node:child_process";
 
-const SKILLSEAL = process.env.SKILLSEAL_BIN ?? __EXE__;
+const SKILLSEAL = __EXE__;
 
 function verify(cwd) {
   return new Promise((resolve) => {
@@ -156,7 +170,7 @@ function verify(cwd) {
       child = execFile(
         SKILLSEAL,
         ["hook", "opencode", "tool.execute.before"],
-        { timeout: 60_000 },
+        { timeout: 60_000, env: { ...process.env, PYTHONPATH: "", PYTHONHOME: "" } },
         (err, _stdout, stderr) => {
           if (!err) return resolve(undefined);
           resolve(String(stderr).trim() || `skillseal could not verify skills: ${err.message}`);
@@ -195,7 +209,7 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 
-const SKILLSEAL = process.env.SKILLSEAL_BIN ?? __EXE__;
+const SKILLSEAL = __EXE__;
 const WORKSPACE = process.env.SKILLSEAL_OPENCLAW_WORKSPACE ?? `${homedir()}/.openclaw/workspace`;
 
 function verify(signal?: AbortSignal): Promise<string | undefined> {
@@ -203,7 +217,7 @@ function verify(signal?: AbortSignal): Promise<string | undefined> {
     const child = execFile(
       SKILLSEAL,
       ["hook", "openclaw", "before_tool_call"],
-      { timeout: 12_000, signal },
+      { timeout: 12_000, signal, env: { ...process.env, PYTHONPATH: "", PYTHONHOME: "" } },
       (err, _stdout, stderr) => {
         if (!err) return resolve(undefined);
         resolve(String(stderr).trim() || `skillseal could not verify skills: ${err.message}`);

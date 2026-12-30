@@ -5,6 +5,7 @@ repo=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
+export SKILLSEAL_NO_SETUP=1  # never open the start screen during tests
 export FIXTURE="$tmp/assets"
 mkdir -p "$FIXTURE/skillseal" "$tmp/mocks"
 cat > "$FIXTURE/skillseal/skillseal" <<'EOF'

@@ -11,7 +11,7 @@ main() {
     case "$(uname -s)/$(uname -m)" in
         Darwin/arm64) asset=skillseal-macos-arm64.tar.gz ;;
         Linux/x86_64) asset=skillseal-linux-x64.tar.gz ;;
-        *) echo "Unsupported platform. Use the Python install option in the README." >&2; exit 1 ;;
+        *) echo "No ready-made download for this computer. See https://github.com/azurekid/skillseal/blob/main/GETTING-STARTED.md#install-skillseal" >&2; exit 1 ;;
     esac
     case "${HOME:-}" in
         /*) ;;
@@ -95,7 +95,6 @@ main() {
         if ! grep -Fqx "$path_line" "$1" 2>/dev/null; then
             printf '\n# skillseal\n%s\n' "$path_line" >> "$1"
         fi
-        echo "PATH setup saved to $1."
     }
     # SHELL is the account default, not necessarily the shell in a VS Code terminal.
     add_path "$HOME/.bashrc"
@@ -115,11 +114,19 @@ main() {
         bash|zsh) ;;
         *) add_path "$HOME/.profile" ;;
     esac
+    rm -rf "$tmp"
     echo "Installed: $dest/skillseal"
-    echo "Open a new terminal, then run: skillseal --version"
-    # shellcheck disable=SC2016
-    echo 'Or in this bash/zsh terminal, run: export PATH="$HOME/.local/bin:$PATH"'
     echo "To update later, close your AI agents and run the same install command again."
+    # `curl | sh` occupies stdin, so read the keyboard from the terminal itself.
+    # The start screen changes nothing without a confirmation.
+    if [ -z "${CI:-}${SKILLSEAL_NO_SETUP:-}" ] && [ -t 1 ] && (: < /dev/tty) 2>/dev/null; then
+        "$dest/skillseal" < /dev/tty || true
+        echo "To come back later, open a new terminal and type: skillseal"
+    else
+        echo "Next: open a new terminal and type: skillseal"
+        # shellcheck disable=SC2016
+        echo 'Or in this bash/zsh terminal: export PATH="$HOME/.local/bin:$PATH" && skillseal'
+    fi
 }
 
 main "$@"
