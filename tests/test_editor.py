@@ -192,6 +192,13 @@ def test_what_to_read_and_what_a_skill_can_do(ready, ask):
     assert ask("reviews")["reviews"][0]["must_read"] == ["SKILL.md", "run.py"]  # not certain, so everything
 
 
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("tools", ["Bash, Read", "[Bash, Read]", "\n  - Bash\n  - Read"])
+def test_allowed_tools_are_found_with_every_line_ending(ready, ask, tools, newline):
+    (ready / "SKILL.md").write_bytes(f"---\nname: x\nallowed-tools: {tools}\nlicense: MIT\n---\nHello\n".replace("\n", newline).encode())
+    assert ask("reviews")["reviews"][0]["abilities"][0].endswith("without asking you: Bash, Read")
+
+
 def test_managed_computer_is_left_alone(project, tmp_path, ask, monkeypatch, keys):
     from skillseal import policy
 

@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
 import { Review, Server, Skill, Status, amount, approvalQuestion, merge, nextStep, printable, serverQuestion, statusBar, testSummary, unread, unseen, warningQuestion, warningsOf } from '../src/model';
-import { Missing, Outdated, Refused, ask, candidates, contains, find } from '../src/program';
+import { Missing, Outdated, Refused, ask, candidates, contains, find, same } from '../src/program';
 
 const status = (change: Partial<Status> = {}): Status => ({
   version: '0.6.0', project: '/p', next: 'nothing', error: null, approver: 'you',
@@ -105,6 +105,12 @@ test('contains does not confuse names that start alike', () => {
   assert.equal(contains(root, path.join(root, '..c', 'x')), true);
   assert.equal(contains(root, path.resolve('/a/bc/x')), false);
   assert.equal(contains(root, path.resolve('/a')), false);
+});
+
+test('an opened file is recognized, however Windows spells its path', () => {
+  assert.equal(same('C:\\Users\\me\\skill\\SKILL.md', 'c:\\Users\\me\\skill\\SKILL.md', path.win32), true);
+  assert.equal(same('C:\\a\\SKILL.md', 'c:\\b\\SKILL.md', path.win32), false);
+  assert.equal(same('/a/SKILL.md', '/a/skill.md', path.posix), false);
 });
 
 test('a program inside the open project is never used', { skip: process.platform === 'win32' }, () => {

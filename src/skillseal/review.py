@@ -148,6 +148,7 @@ def _names(items: list[str], limit: int = 5) -> str:
 
 def _allowed_tools(text: str) -> str:
     """The tools that a skill may use without a question, from `allowed-tools`."""
+    text = "\n".join(text.splitlines())  # also for files with Windows line endings
     head = re.match(r"\s*---\s*\n(.*?)\n---\s*(?:\n|$)", text, re.S)
     found = re.search(r"^allowed-tools\s*:[ \t]*(.*(?:\n[ \t]*- .*)*)", head[1], re.M | re.I) if head else None
     return " ".join(re.sub(r"\n[ \t]*- ", ", ", found[1]).strip(" ,[]").split()) if found else ""

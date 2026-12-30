@@ -7,7 +7,7 @@ import {
   nextStep, printable, serverKey, serverQuestion, statusBar, testSummary, unread, unseen, warningQuestion, warningsOf,
 } from './model';
 import { bundled, discard, forget, newer, place, programFile, programFolder, readRecord, removeProgram, unpack, versionOf, writeRecord } from './install';
-import { Missing, Outdated, Refused, ask, contains, find } from './program';
+import { Missing, Outdated, Refused, ask, contains, find, same } from './program';
 
 type State = 'loading' | 'missing' | 'outdated' | 'failed' | 'setup' | 'ready';
 type Node = { kind: 'step' } | { kind: 'policy' } | { kind: 'agent'; agent: Agent }
@@ -570,7 +570,7 @@ class App {
   private noteOpened(editor?: vscode.TextEditor): void {
     const file = editor?.document.uri.scheme === 'file' ? editor.document.uri.fsPath : undefined;
     for (const skill of file ? this.skills : []) {
-      const name = skill.files.find(f => path.join(skill.path, f) === file);
+      const name = skill.files.find(f => same(path.join(skill.path, f), file!));
       if (name && !this.openedFiles(skill).has(name)) {
         this.openedFiles(skill).add(name);
         this.reviewing.changed();
