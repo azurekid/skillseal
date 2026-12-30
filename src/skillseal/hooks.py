@@ -1,7 +1,8 @@
 """Runtime enforcement through each agent's hook system.
 
 Rule enforced everywhere: while any skill the agent can load is unsigned,
-tampered or signed by an untrusted signer, no tool call may run (and in
+tampered or signed by an untrusted signer, or any MCP server it can start is not
+approved (if the policy checks those), no tool call may run (and in
 Claude Code no prompt or slash command expands either). This holds even for
 agents that inject skills without a tool call (Copilot, Codex, OpenClaw).
 
@@ -22,6 +23,7 @@ from pathlib import Path
 
 from .cache import cache_path
 from .discover import discover, session_dirs, touched_dirs
+from .mcp import Checked, check_all
 from .policy import Policy, inside_project, load_policy
 from .text import printable
 from .verify import Result, verify_skill
@@ -46,14 +48,24 @@ def check(agent: str, cwd: Path, policy: Policy, also: list[Path] | None = None,
     return [r for r in (verify_skill(s, policy, use_cache) for s in skills) if not r.ok]
 
 
-def explain(failures: list[Result], limit: int = 8) -> str:
-    n = len(failures)
-    lines = [f"skillseal: {n} skill{'s' if n != 1 else ''} not approved (unsigned, changed, revoked or untrusted signer):"]
-    for r in failures[:limit]:
-        why = r.reasons[0] if r.reasons else r.status
-        lines.append(f"  - {printable(r.path, 300)}: {r.status}: {printable(why, 300)}")
-    if n > limit:
-        lines.append(f"  ... and {n - limit} more")
+def explain(failures: list[Result], servers: list[Checked] | None = None, limit: int = 8) -> str:
+    lines = []
+    if failures:
+        n = len(failures)
+        lines.append(f"skillseal: {n} skill{'s' if n != 1 else ''} not approved (unsigned, changed, revoked or untrusted signer):")
+        for r in failures[:limit]:
+            why = r.reasons[0] if r.reasons else r.status
+            lines.append(f"  - {printable(r.path, 300)}: {r.status}: {printable(why, 300)}")
+        if n > limit:
+            lines.append(f"  ... and {n - limit} more")
+    if servers:
+        n = len(servers)
+        lines.append(f"skillseal: {n} MCP server{'s' if n != 1 else ''} not approved:")
+        for c in servers[:limit]:
+            # Not the command: its maker wrote that text, and the agent reads this message.
+            lines.append(f"  - {printable(c.server.name, 100)} ({printable(c.server.source, 300)}): {c.status}")
+        if n > limit:
+            lines.append(f"  ... and {n - limit} more")
     lines.append("To review and approve: run skillseal in a terminal in this project, or open the Skillseal panel in VS Code.")
     return "\n".join(lines)
 
@@ -127,18 +139,19 @@ def _decide(agent: str, event: str, cwd: Path, tool_input: object, blocking: boo
         # A project that relocates the cache could ship ready-made "verified" entries.
         use_cache = inside_project(cache_path(), session) is None
         failures = check(agent, cwd, policy, [*session[1:], *touched_dirs(agent, session, tool_input)], use_cache)
+        servers = [c for c in check_all([agent], session, policy) if not c.ok] if policy.check_mcp_servers else []
     except Exception as exc:  # noqa: BLE001 - fail closed
-        msg = f"skillseal: cannot verify skills ({type(exc).__name__}: {printable(exc)}); blocking until fixed"
+        msg = f"skillseal: cannot verify skills and MCP servers ({type(exc).__name__}: {printable(exc)}); blocking until fixed"
         _audit({"at": int(time.time()), "agent": agent, "event": event, "cwd": str(cwd), "error": msg})
         return _block(agent, event, msg) if blocking else 0
 
     _audit({
         "at": int(time.time()), "agent": agent, "event": event, "cwd": str(cwd), "mode": policy.mode,
-        "failures": [r.to_dict() for r in failures],
+        "failures": [r.to_dict() for r in failures], "mcp_failures": [c.to_dict() for c in servers],
     })
-    if not failures:
+    if not failures and not servers:
         return 0
-    message = explain(failures)
+    message = explain(failures, servers)
     if not blocking:
         if agent == "claude" and event == "SessionStart":
             print(message + "\n(Tool calls are blocked by skillseal until this is fixed.)" if policy.mode == "enforce" else message)

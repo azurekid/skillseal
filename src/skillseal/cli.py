@@ -14,6 +14,7 @@ from .agentlens import scan_agentlens_batched
 from .discover import AGENTS, discover, session_dirs
 from .doctor import FAIL, diagnose, managed, project_overrides
 from .hooks import run_hook
+from .mcp import check_all
 from .install import default_exe as _default_exe, install, uninstall
 from .policy import GITHUB_ISSUER, MODES, Policy, PolicyError, load_policy, repo_policy_path, user_policy_path
 from .scan import (RULES, SEVERITIES, Finding, ScanConfig, ScanError, extract_indicators, finalize, load_config,
@@ -288,20 +289,96 @@ def cmd_digest(a) -> int:
     return 1 if failed else 0
 
 
+def _print_servers(servers: list) -> None:
+    from .mcp import summary
+
+    print("MCP servers")
+    for checked in servers:
+        server = checked.server
+        print(f"  [{'OK' if checked.ok else 'NOT APPROVED'}] {printable(server.name)}: {summary(server)}")
+        print(f"    {printable(_display_path(str(server.source)))}" + ("" if checked.ok else f"\n    {printable(checked.why, 600)}"))
+    print()
+
+
+def cmd_mcp(a) -> int:
+    from .setup import SetupError
+
+    try:
+        return _mcp(a)
+    except (SetupError, EOFError) as exc:
+        print(f"error: {exc or 'no answer'}", file=sys.stderr)
+        return 2
+
+
+def _mcp(a) -> int:
+    from . import mcp
+
+    if a.action in ("on", "off"):
+        mcp.set_checking(a.action == "on")
+        print("MCP servers are now checked." if a.action == "on" else "MCP servers are no longer checked. Your approvals are kept.")
+        return 0
+    cwd = Path(a.cwd).resolve()
+    policy = load_policy(project=cwd)
+    servers = mcp.check_all([x for x in AGENTS if x != "openclaw"], [cwd], policy)
+    if a.action == "list":
+        if a.json:
+            rows = [{**c.to_dict(), "summary": mcp.summary(c.server), "warnings": [w.text for w in mcp.warnings(c.server)],
+                     "digest_anywhere": "" if c.server.problem else mcp.digests(c.server)[1]} for c in servers]
+            print(json.dumps({"checked": policy.check_mcp_servers, "servers": rows}, indent=2))
+        elif servers:
+            _print_servers(servers)
+        else:
+            print("No MCP servers found.")
+        if not policy.check_mcp_servers and not a.json:
+            print("MCP servers are not checked yet. To turn that on: skillseal mcp on")
+        return 0
+    if not a.name:
+        raise PolicyError(f"Name the MCP server to {a.action}. See: skillseal mcp list")
+    wanted = [c for c in servers if a.name in (c.server.name, c.digest) and (a.action == "withdraw") == c.ok]
+    if len(wanted) != 1:
+        raise PolicyError(f"{len(wanted)} matching MCP servers. " + ("Use the digest from: skillseal mcp list --json" if wanted else
+                          "See: skillseal mcp list"))
+    checked = wanted[0]
+    if a.action == "withdraw":
+        mcp.withdraw(checked)
+        print(f"{printable(a.name)} is no longer approved.")
+        return 0
+    found = mcp.warnings(checked.server)
+    print(f"{printable(checked.server.name)}, from {printable(_display_path(str(checked.server.source)))}")
+    for label, value in mcp.details(checked.server) if not checked.server.problem else ():
+        print(f"  {label}: {value}")
+    print(f"  {printable(checked.why, 600)}")
+    for warning in found:
+        print(f"  [{warning.severity}] {warning.text}" + (f" ({printable(warning.place)})" if warning.place else ""))
+    if a.anywhere:
+        print("  This approval counts in every folder, whatever program is there.")
+    if not a.yes:
+        from .setup import _confirm
+
+        _confirm("Approve exactly this?", False)
+    mcp.approve(checked, a.anywhere)
+    print("Approved." + ("" if policy.check_mcp_servers else " MCP servers are not checked yet. To turn that on: skillseal mcp on"))
+    return 0
+
+
 def cmd_check(a) -> int:
     cwd = Path(a.cwd).resolve()
     policy = load_policy(project=cwd, explicit=Path(a.policy) if a.policy else None)
     agents = a.agent or list(AGENTS)
     skills = discover(agents, cwd, policy.skill_roots, nested=True)
     results = [verify_skill(s, policy, use_cache=not a.no_cache) for s in skills]
+    servers = check_all(agents, [cwd], policy) if policy.check_mcp_servers else []
     if a.json:
-        _print_results(results, True)
+        rows = [r.to_dict() for r in results] + [{**c.to_dict(), "type": "mcp-server", "path": str(c.server.source), "ok": c.ok} for c in servers]
+        print(json.dumps(rows, indent=2))
     else:
         _print_check(results, policy, agents)
+        if servers:
+            _print_servers(servers)
     # Not part of the result: signatures are fine, but the hooks may never run here.
     for reason in dict.fromkeys(r for agent in agents if not managed(agent) for r in project_overrides(agent, [cwd])):
         print(f"Warning: this project weakens the guard: {printable(reason)}", file=sys.stderr)
-    return 0 if all(r.ok for r in results) else 1
+    return 0 if all(r.ok for r in results) and all(c.ok for c in servers) else 1
 
 
 def cmd_run(a) -> int:
@@ -314,15 +391,19 @@ def cmd_run(a) -> int:
         policy = load_policy(project=cwd, explicit=Path(a.policy) if a.policy else None)
         skills = discover([a.agent], cwd, policy.skill_roots, nested=True)
         results = [verify_skill(skill, policy, use_cache=False) for skill in skills]
+        servers = check_all([a.agent], session_dirs(a.agent, cwd), policy) if policy.check_mcp_servers else []
     except (OSError, PolicyError, ValueError) as exc:
-        print(f"skillseal: cannot verify skills; refusing to start command ({exc})", file=sys.stderr)
+        print(f"skillseal: cannot verify skills and MCP servers; refusing to start command ({exc})", file=sys.stderr)
         return 2
 
     failures = [result for result in results if not result.ok]
-    if failures:
+    unapproved = [c for c in servers if not c.ok]
+    if failures or unapproved:
         print("skillseal: refusing to start command; pre-launch verification failed:", file=sys.stderr)
         for result in failures:
             _print_result(result)
+        if unapproved:
+            _print_servers(unapproved)
         return 1
 
     weakened = [] if managed(a.agent) else project_overrides(a.agent, session_dirs(a.agent, cwd))
@@ -332,7 +413,7 @@ def cmd_run(a) -> int:
             print(f"  - {printable(reason)}", file=sys.stderr)
         return 1
 
-    print(f"skillseal: pre-launch verification passed ({len(results)} skills)", file=sys.stderr)
+    print(f"skillseal: pre-launch verification passed ({len(results)} skills" + (f", {len(servers)} MCP servers)" if servers else ")"), file=sys.stderr)
     try:
         return subprocess.run(command, cwd=cwd, check=False).returncode
     except OSError as exc:
@@ -406,6 +487,9 @@ def cmd_status(a) -> int:
     for agent in now.agents:
         print(f"{LABELS[agent.name]}: {agent.state}")
     print(f"Skills:   {len(now.skills)} found, {len(now.waiting)} waiting for approval")
+    if now.servers:
+        print(f"MCP:      {len(now.servers)} servers found, " + (f"{len(now.waiting_servers)} waiting for approval"
+              if now.policy.check_mcp_servers else "not checked"))
     print(f"Next:     {now.next}" + ("" if now.next == "nothing" else "  (run: skillseal)"))
     return 0
 
@@ -538,13 +622,22 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("dirs", nargs="+")
     s.set_defaults(func=cmd_digest)
 
-    s = sub.add_parser("check", help="find every skill your agents can load and verify it")
+    s = sub.add_parser("check", help="find every skill and MCP server your agents can load and verify it")
     s.add_argument("--agent", action="append", choices=AGENTS)
     s.add_argument("--cwd", default=".")
     s.add_argument("--policy")
     s.add_argument("--json", action="store_true")
     s.add_argument("--no-cache", action="store_true")
     s.set_defaults(func=cmd_check)
+
+    s = sub.add_parser("mcp", help="list, approve or withdraw MCP servers, or turn checking them on or off")
+    s.add_argument("action", choices=["list", "approve", "withdraw", "on", "off"])
+    s.add_argument("name", nargs="?", help="name of the server, or its digest if several have that name")
+    s.add_argument("--cwd", default=".")
+    s.add_argument("--json", action="store_true", help="with list: machine-readable, with digests for a team policy")
+    s.add_argument("--anywhere", action="store_true", help="with approve: also count in other folders, for a program that a project brings along")
+    s.add_argument("--yes", action="store_true", help="with approve: do not ask")
+    s.set_defaults(func=cmd_mcp)
 
     s = sub.add_parser("doctor", help="run the installed hooks against an unsigned test skill and find what weakens them")
     s.add_argument("--agent", action="append", choices=[x for x in AGENTS if x != "openclaw"],

@@ -6,8 +6,8 @@
 
 **Your AI agent follows instructions from strangers. Approve them first.**
 
-Skillseal checks your agent's skills before it uses its tools.<br>
-Turn on blocking, and a new or changed skill stops your agent until you decide.
+Skillseal checks your agent's skills and MCP servers before it uses its tools.<br>
+Turn on blocking, and anything new or changed stops your agent until you decide.
 
 [![Tests](https://github.com/azurekid/skillseal/actions/workflows/ci.yml/badge.svg)](https://github.com/azurekid/skillseal/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/azurekid/skillseal)](https://github.com/azurekid/skillseal/releases/latest)
@@ -28,7 +28,8 @@ Windows, macOS and Linux. Free and open source. No account, no server.
 
 A skill is a folder with instructions for your AI agent. Your agent can read your files, run
 commands and use your accounts, and a skill tells it how. Installing one takes seconds. Reading
-it is the step most people skip.
+it is the step most people skip. An MCP server goes further: it is a program or online service that
+gives your agent new tools.
 
 - **Harmful skills are already out there.** Snyk scanned 3,984 public skills in February 2026.
   [More than one in eight had a critical security issue](https://snyk.io/blog/toxicskills-malicious-ai-agent-skills-clawhub/),
@@ -36,14 +37,15 @@ it is the step most people skip.
 - **Good today can be bad tomorrow.** An update can change what you reviewed. It happened to an
   MCP server: the npm package `postmark-mcp` worked normally until
   [an update began copying every email to a stranger](https://snyk.io/blog/malicious-mcp-server-on-npm-postmark-mcp-harvests-emails/).
-- **A cloned project can bring its own instructions.** Skills in a repository are there as soon as
-  your agent opens it, whether or not you noticed them.
+- **A cloned project can bring its own.** Skills and MCP servers in a repository are there as soon
+  as your agent opens it, whether or not you noticed them.
 
 A scanner gives you an opinion, once. **Skillseal remembers your decision and checks it every time.**
 
 ## What you get
 
 - **No surprise skills.** A skill you did not approve is reported. With blocking on, your agent's tool calls stop until you decide.
+- **No surprise MCP servers.** See the exact command or address, which settings it gets, and what to watch out for. Then approve it, or don't.
 - **No silent changes.** You approve one exact version. If a single character changes, you are asked again.
 - **Warnings you can understand.** "Tells the agent to ignore its own instructions, line 8", instead of a score. Hidden characters are made visible.
 - **One check for all your agents.** Set up once. It works in the terminal and in VS Code, for every project you open.
@@ -101,6 +103,10 @@ like this:
 
 ![The skill commit-messages is different from the approved version: SKILL.md changed. Options: read the files, approve this exact version, skip or remove.](docs/images/changed.png)
 
+MCP servers come next. You see what each one runs or connects to. Passwords stay hidden.
+
+![The MCP server issue-tracker runs "npx -y issue-tracker-mcp". Warnings: it can download a newer version by itself, and it has a password or key written in a file of the project.](docs/images/mcp-review.png)
+
 ### 4. Turn on blocking
 
 When nothing is left to review, turn on blocking and reopen your agents. Then
@@ -108,7 +114,7 @@ When nothing is left to review, turn on blocking and reopen your agents. Then
 
 ![Claude Code and GitHub Copilot are protected, and 2 skills are approved.](docs/images/protected.png)
 
-That's it. Carry on working. When a skill is new or different, your agent stops and tells you why.
+That's it. Carry on working. When a skill or MCP server is new or different, your agent stops and tells you why.
 Changed your mind? [Remove it](GETTING-STARTED.md#stop-using-skillseal) as easily as you added it.
 
 ## Not sure yet? Try the demo
@@ -135,20 +141,24 @@ Security tools should be clear about their limits, so here are ours.
 | --- | --- |
 | Skills in your projects and your home folder | ✅ Checked |
 | Skills inside Claude Code and Copilot plugins and Gemini CLI extensions | ✅ Checked |
-| Any tool call in Claude Code, MCP tools included, while an unapproved skill is present | ✅ Blocked |
-| The MCP servers themselves: their commands, versions and tool descriptions | ❌ Not checked yet |
+| MCP servers in your projects, your agents' settings and their plugins: the exact command, settings and address | ✅ Checked |
+| Any tool call in Claude Code, MCP tools included, while something unapproved is present | ✅ Blocked |
+| What an MCP server does, and how it describes its tools | ❌ Not checked |
+| Connectors you added on claude.ai, and servers given on the command line | ❌ Not checked |
 | `AGENTS.md`, `CLAUDE.md`, single-file commands and a project's own hooks | ❌ Not checked yet |
 
-**Using MCP servers?** Until Skillseal checks them, pin exact versions, install only from the maker's
-own page, and don't approve servers that a project brings along without reading their command. Which
-server would you want protected first? [Tell us](https://github.com/azurekid/skillseal/issues).
+**Using MCP servers?** Your approval covers how a server is started or reached, not what happens
+inside it. An online server can change behind the same address. So approve only makers you trust, and
+use an exact version: Skillseal warns when a server can update itself. Your agent may also start a
+server before Skillseal's first check. To check first, start your agent with
+[`skillseal run`](REFERENCE.md#verify-before-agent-startup).
 
 Also good to know:
 
 - **An approval is your judgement.** Skillseal recognizes known tricks, but no warnings does not
   mean safe.
-- **It is a guard, not a sandbox.** It checks skills before tools run. It does not limit what an
-  approved skill can do.
+- **It is a guard, not a sandbox.** It checks before tools run. It does not limit what an approved
+  skill or MCP server can do.
 - **It depends on your agent's hooks.** A project's settings can switch hooks off in several agents.
   `skillseal doctor` tests your hooks and reports such projects.
 

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .discover import PROJECT_DIRS, discover, project_chain
 from .doctor import _current, _handlers, _hook_files, _opencode_argv, _text, project_overrides, written_by_us
+from .mcp import Checked, check_all
 from .policy import Policy, PolicyError, load_policy, system_policy_path
 from .verify import Result, verify_skill
 
@@ -50,6 +51,7 @@ class Status:
     error: str = ""  # the policy cannot be used, so every guarded agent blocks
     agents: list[Agent] = field(default_factory=list)
     skills: list[Result] = field(default_factory=list)
+    servers: list[Checked] = field(default_factory=list)  # found, also when the policy does not check them
 
     @property
     def configured(self) -> bool:
@@ -58,6 +60,10 @@ class Status:
     @property
     def waiting(self) -> list[Result]:
         return [r for r in self.skills if not r.ok]
+
+    @property
+    def waiting_servers(self) -> list[Checked]:
+        return [c for c in self.servers if not c.ok] if self.policy.check_mcp_servers else []
 
     @property
     def next(self) -> str:
@@ -70,8 +76,10 @@ class Status:
             return "fix-project"
         if not self.agents or any(not a.protected for a in self.agents):
             return "protect"
-        if self.waiting:
+        if self.waiting or self.waiting_servers:
             return "review"
+        if self.servers and not self.policy.check_mcp_servers and not self.managed:
+            return "check-mcp"
         return "turn-on-blocking" if self.policy.mode != "enforce" else "nothing"
 
     def to_dict(self) -> dict:
@@ -83,6 +91,8 @@ class Status:
                         "problems": a.problems} for a in self.agents],
             "skills": {"total": len(self.skills), "approved": len(self.skills) - len(self.waiting),
                        "waiting": [r.to_dict() for r in self.waiting]},
+            "mcp": {"checked": self.policy.check_mcp_servers, "total": len(self.servers),
+                    "approved": sum(c.ok for c in self.servers), "waiting": [c.to_dict() for c in self.waiting_servers]},
         }
 
 
@@ -149,6 +159,7 @@ def collect(project: Path) -> Status:
         names = [a.name for a in status.agents] or list(LABELS)
         skills = discover(names, project, status.policy.skill_roots, nested=True)
         status.skills = [verify_skill(s, status.policy) for s in skills]
+        status.servers = check_all(names, [project], status.policy)
     return status
 
 

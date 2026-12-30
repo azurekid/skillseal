@@ -10,6 +10,9 @@ useful, but anyone can write one, and a harmful skill can make your agent do har
 Skillseal lets you approve the skills you trust. If a skill is new or has changed, you
 find out before your agent uses it.
 
+**What is an MCP server?** A program or online service that gives your agent extra tools, such as
+access to your mail or issue tracker. Skillseal asks you to approve those too.
+
 **Do you use VS Code?** Then start with the [extension](#the-easiest-way-vs-code). Otherwise, follow
 the steps:
 
@@ -40,7 +43,11 @@ nothing else to download.
 
    ![A skill with an underlined warning in the editor, and the skills to review on the left.](docs/images/vscode-review.png)
 
-4. When nothing is left to review, choose **Turn on blocking**.
+4. Do the same for MCP servers. You see what each one runs or connects to before you approve it.
+
+   ![The question "Approve the MCP server issue-tracker despite the warnings?" with its command, a hidden key and two warnings.](docs/images/vscode-mcp-approve.png)
+
+5. When nothing is left to review, choose **Turn on blocking**.
 
 Then [check your agent once](#5-check-your-agent-once). Your agents are also protected outside
 VS Code, and when VS Code is closed. To stop, see
@@ -135,11 +142,29 @@ skill**, or ask its maker for a fixed version.
 > **No warnings does not mean safe.** The check recognizes known tricks. Only you know what
 > a skill should do.
 
+### Review your MCP servers
+
+Does your agent use MCP servers? Then choose **Review MCP servers**. If you already used an older
+version of Skillseal, first choose **Check MCP servers too**.
+
+![Review of the MCP server issue-tracker: it runs "npx -y issue-tracker-mcp", and a key is shown as "(hidden)". Two warnings. Options: approve, skip, how do I remove it, stop.](docs/images/mcp-review.png)
+
+You see what the server runs or connects to, and which file it comes from. Ask yourself:
+*do I know who made this, and did I add it?* A server that a project brings along deserves extra care.
+
+| Warning | What you can do |
+| --- | --- |
+| Can download a newer version by itself | Put an exact version in the command, such as `name@1.2.3`. |
+| Has a password or key written in a file of the project | Take it out of the file. Anyone who has the project can read it. |
+| Sends data without encryption | Use an address that starts with `https://`. |
+
+Skillseal does not look at what the server does. **Only approve a server if you trust its maker.**
+
 ## 4. Turn on blocking
 
 When nothing is left to review, Skillseal offers the last step.
 
-![The question "Turn on blocking?" with the explanation that agents stop when they find a skill you did not approve, in every project on this computer.](docs/images/turn-on-blocking.png)
+![The question "Turn on blocking?" with the explanation that agents stop when they find a skill or MCP server you did not approve, in every project on this computer.](docs/images/turn-on-blocking.png)
 
 Choose **Yes, turn it on**, then close and reopen your agents. This is the result:
 
@@ -162,7 +187,7 @@ completely, open it again and repeat the test. If it still fails, see
 
 ## 6. When your agent stops
 
-Your agent stops when a skill is new or has changed. You see a message like this:
+Your agent stops when a skill or MCP server is new or has changed. You see a message like this:
 
 ```text
 skillseal: 1 skill not approved (unsigned, changed, revoked or untrusted signer):
@@ -192,6 +217,7 @@ Choose **More** on the first screen.
 | Look at a different project | **Open another project** |
 | Add an agent I installed later | **Protect more agents** |
 | Work without blocking for a while | **Turn blocking off** |
+| Approve skills only, not MCP servers | **Stop checking MCP servers** |
 | Stop using Skillseal with an agent | **Remove protection from an agent** |
 | Approve skills for my team | **Prepare team approvals on GitHub** ([guide](APPROVAL.md)) |
 
@@ -205,12 +231,16 @@ settings stay.
 **Do I have to approve a skill again after an update?** Yes. An approval is only for the
 version you reviewed.
 
+**Do I have to approve an MCP server again?** Yes, when its command, settings or address changes, or a
+file of the project that it names. You are not asked when an online server changes behind the same
+address, because Skillseal cannot see that.
+
 **What is the approval key?** A file that proves an approval is yours. It is in the folder
 `.skillseal-authorities` in your home folder. Never share it: whoever has it can approve
 skills on your computer.
 
 **Does this make my agent completely safe?** No. Skillseal checks whether you approved the
-skills your agent uses. It does not check whether an approved skill is good, and some
+skills and MCP servers your agent uses. It does not check whether an approved skill or MCP server is good, and some
 projects can switch the check off. To find out, open `skillseal` in a project before you use
 your agent there. See [honest limits](REFERENCE.md#honest-limits).
 

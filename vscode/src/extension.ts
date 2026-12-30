@@ -3,27 +3,27 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import {
-  AGENT_TEXT, Agent, NOT_SET_UP, CheckReply, Review, Skill, Status, approvalQuestion, clean, count, merge, names, nextStep,
-  printable, statusBar, testSummary, unseen,
+  AGENT_TEXT, Agent, NOT_SET_UP, CheckReply, McpServer, Review, Server, Skill, Status, amount, approvalQuestion, clean, count, merge, names,
+  nextStep, printable, serverKey, serverQuestion, statusBar, testSummary, unseen,
 } from './model';
 import { bundled, discard, forget, newer, place, programFile, programFolder, readRecord, removeProgram, unpack, versionOf, writeRecord } from './install';
 import { Missing, Outdated, Refused, ask, contains, find } from './program';
 
 type State = 'loading' | 'missing' | 'outdated' | 'failed' | 'setup' | 'ready';
 type Node = { kind: 'step' } | { kind: 'policy' } | { kind: 'agent'; agent: Agent }
-  | { kind: 'skill'; skill: Skill } | { kind: 'file'; skill: Skill; file: string };
+  | { kind: 'server'; server: McpServer } | { kind: 'skill'; skill: Skill } | { kind: 'file'; skill: Skill; file: string };
 
 const LABELS: Record<string, string> = {
   claude: 'Claude Code', copilot: 'GitHub Copilot', codex: 'Codex', gemini: 'Gemini CLI', opencode: 'OpenCode',
 };
 const SKILL_FOLDERS = '{.claude,.agents,.github,.copilot,.codex,.gemini,.opencode}';
 
-export interface Api { state(): State; status(): Status | undefined; skills(): Skill[]; refresh(): Promise<void> }
+export interface Api { state(): State; status(): Status | undefined; skills(): Skill[]; servers(): McpServer[]; refresh(): Promise<void> }
 
 export function activate(context: vscode.ExtensionContext): Api {
   const app = new App(context);
   void app.start();
-  return { state: () => app.state, status: () => app.status, skills: () => app.skills, refresh: () => app.refresh() };
+  return { state: () => app.state, status: () => app.status, skills: () => app.skills, servers: () => app.servers, refresh: () => app.refresh() };
 }
 
 export function deactivate(): void { /* nothing keeps running */ }
@@ -32,6 +32,7 @@ class App {
   state: State = 'loading';
   status: Status | undefined;
   skills: Skill[] = [];
+  servers: McpServer[] = [];
   private readonly log = vscode.window.createOutputChannel('Skillseal');
   private readonly bar = vscode.window.createStatusBarItem('skillseal.status', vscode.StatusBarAlignment.Left, 0);
   private readonly problems = vscode.languages.createDiagnosticCollection('skillseal');
@@ -44,6 +45,7 @@ class App {
   private again = false;
   private timer: NodeJS.Timeout | undefined;
   private lastCheck = 0;
+  private shown = '';
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.skillsView = vscode.window.createTreeView('skillseal.skills', { treeDataProvider: this.reviewing });
@@ -53,7 +55,8 @@ class App {
       vscode.window.registerTreeDataProvider('skillseal.protection', this.protection));
     const commands: Record<string, (node?: Node) => unknown> = {
       refresh: () => this.refresh(), setup: () => this.setup(), update: () => this.update(), team: () => this.team(), removeAll: () => this.removeAll(), protect: () => this.protect(),
-      approve: n => this.approve(n), approveClean: () => this.approveClean(), remove: n => this.remove(n), read: n => this.read(n),
+      approve: n => this.approve(n), approveClean: () => this.approveClean(), remove: n => this.remove(n), removeServer: n => this.removeServer(n),
+      serversOn: () => this.serversOn(), serversOff: () => this.serversOff(), read: n => this.read(n),
       blockingOn: () => this.blockingOn(), blockingOff: () => this.blockingOff(), test: () => this.test(),
       terminal: () => this.terminal(), explain: () => this.explain(), showLog: () => this.log.show(),
     };
@@ -129,6 +132,10 @@ class App {
     const home = vscode.Uri.file(os.homedir());
     const patterns: vscode.GlobPattern[] = [
       `**/${SKILL_FOLDERS}/skills/**`, '**/.claude/settings*.json', '**/.skillseal/policy.json',
+      // Not ~/.claude.json: Claude Code writes to it all the time. Returning to the window checks it.
+      '**/{.mcp,opencode}.json', '**/opencode.jsonc', '**/{.github,.vscode}/mcp.json', '**/.gemini/settings.json', '**/.codex/config.toml',
+      ...[['.copilot', 'mcp-config.json'], ['.codex', 'config.toml'], ['.gemini', 'settings.json'], ['.config/opencode', 'opencode.json*']].map(
+        ([d, file]) => new vscode.RelativePattern(vscode.Uri.joinPath(home, d), file)),
       ...['.claude', '.agents', '.copilot', '.codex', '.gemini', '.config/opencode'].map(d => new vscode.RelativePattern(vscode.Uri.joinPath(home, d, 'skills'), '**')),
       new vscode.RelativePattern(vscode.Uri.joinPath(home, '.config', 'skillseal'), 'policy.json'),
     ];
@@ -168,20 +175,23 @@ class App {
       const folders = this.folders();
       const all = await Promise.all(folders.map(f => this.call<Status>('status', f)));
       const status = merge(all);
-      const skills = new Map<string, Skill>();
+      const skills = new Map<string, Skill>(), servers = new Map<string, McpServer>();
       if (status.next !== 'set-up' && !status.error) {
         for (const [i, folder] of folders.entries()) {
-          if (!all[i].skills.waiting.length) { continue; }
-          const { reviews } = await this.call<{ reviews: Review[] }>('reviews', folder);
+          if (!all[i].skills.waiting.length && !all[i].mcp?.waiting.length) { continue; }
+          const { reviews, servers: found } = await this.call<{ reviews: Review[]; servers?: Server[] }>('reviews', folder);
+          for (const s of found ?? []) { if (!servers.has(serverKey(s))) { servers.set(serverKey(s), { ...s, project: folder }); } }
           for (const r of reviews) { if (!skills.has(r.path)) { skills.set(r.path, { ...r, project: folder }); } }
         }
       }
       this.status = status;
       this.skills = [...skills.values()].sort((a, b) => Number(b.in_project) - Number(a.in_project) || a.name.localeCompare(b.name));
+      this.servers = [...servers.values()].sort((a, b) => Number(b.kind === 'project') - Number(a.kind === 'project') || a.name.localeCompare(b.name));
       this.state = status.next === 'set-up' ? 'setup' : 'ready';
     } catch (error) {
       this.status = undefined;
       this.skills = [];
+      this.servers = [];
       this.state = error instanceof Missing ? (bundled(this.context.extensionPath) ? 'setup' : 'missing') : error instanceof Outdated ? 'outdated' : 'failed';
       this.log.appendLine(error instanceof Error ? error.message : String(error));
     }
@@ -193,8 +203,12 @@ class App {
 
   private show(): void {
     const s = this.status;
+    // Drawing the same list again can swallow a click on one of its buttons.
+    const now = JSON.stringify([this.state, s, this.skills, this.servers]);
+    if (now === this.shown) { return; }
+    this.shown = now;
     const context: Record<string, unknown> = {
-      state: this.state, blocking: s?.policy.mode === 'enforce', managed: !!s?.policy.managed,
+      state: this.state, blocking: s?.policy.mode === 'enforce', managed: !!s?.policy.managed, mcp: !!s?.mcp?.checked,
       clean: s?.approver === 'you' && clean(this.skills).length > 1,
     };
     for (const [key, value] of Object.entries(context)) { void vscode.commands.executeCommand('setContext', `skillseal.${key}`, value); }
@@ -214,9 +228,11 @@ class App {
     this.bar.backgroundColor = level === 'ok' ? undefined : new vscode.ThemeColor(`statusBarItem.${level}Background`);
     this.bar.show();
 
-    this.skillsView.badge = this.skills.length ? { value: this.skills.length, tooltip: `${count(this.skills.length, 'skill')} to review` } : undefined;
-    this.skillsView.message = this.state !== 'ready' || this.skills.length || s?.error ? undefined
-      : s?.skills.total ? `Nothing to review. ${count(s.skills.total, 'skill')} approved.` : 'No skills found here, so nothing to approve.';
+    const waiting = this.skills.length + this.servers.length;
+    this.skillsView.badge = waiting ? { value: waiting, tooltip: `${amount(this.skills.length, this.servers.length)} to review` } : undefined;
+    const approved = amount(s?.skills.total ?? 0, s?.mcp?.checked ? s.mcp.total : 0);
+    this.skillsView.message = this.state !== 'ready' || waiting || s?.error ? undefined
+      : approved ? `Nothing to review. ${approved} approved.` : 'No skills found here, so nothing to approve.';
     this.protection.changed();
     this.reviewing.changed();
 
@@ -234,14 +250,27 @@ class App {
         byFile.set(file, [...(byFile.get(file) ?? []), problem]);
       }
     }
+    for (const server of this.servers) {
+      const line = Math.max(0, server.line - 1);
+      const list = server.findings.map(f => {
+        const problem = new vscode.Diagnostic(new vscode.Range(line, 0, line, 1000), `${server.name}: ${f.text}` + (f.place ? ` (${f.place})` : ''),
+          f.severity !== 'MEDIUM' ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning);
+        problem.source = 'Skillseal';
+        problem.code = f.rule;
+        return problem;
+      });
+      if (list.length) { byFile.set(server.source, [...(byFile.get(server.source) ?? []), ...list]); }
+    }
     for (const [file, list] of byFile) { this.problems.set(vscode.Uri.file(file), list); }
   }
 
   private tell(): void {
-    const fresh = unseen(this.skills, this.seen);
-    if (!fresh.length || !vscode.workspace.getConfiguration('skillseal').get('notifyNewSkills', true)) { return; }
-    const what = fresh.length === 1 ? `The skill ${fresh[0].name} needs your approval. ${fresh[0].why}.` : `${fresh.length} skills need your approval.`;
-    const stopped = this.status?.policy.mode === 'enforce' ? ' Protected agents stop until you approve or remove ' + (fresh.length === 1 ? 'it.' : 'them.') : '';
+    const fresh = unseen(this.skills, s => `${s.path}\n${s.digest}`, this.seen), servers = unseen(this.servers, serverKey, this.seen);
+    const total = fresh.length + servers.length;
+    if (!total || !vscode.workspace.getConfiguration('skillseal').get('notifyNewSkills', true)) { return; }
+    const what = total > 1 ? `${amount(fresh.length, servers.length)} need your approval.`
+      : fresh.length ? `The skill ${fresh[0].name} needs your approval. ${fresh[0].why}.` : `The MCP server ${servers[0].name} needs your approval. ${servers[0].why}.`;
+    const stopped = this.status?.policy.mode === 'enforce' ? ' Protected agents stop until you approve or remove ' + (total === 1 ? 'it.' : 'them.') : '';
     void vscode.window.showWarningMessage(`Skillseal: ${what}${stopped}`, 'Review').then(answer => {
       if (answer) { void vscode.commands.executeCommand('skillseal.skills.focus'); }
     });
@@ -254,7 +283,7 @@ class App {
   }
 
   private skillNodes(parent?: Node): Node[] {
-    if (!parent) { return this.state === 'ready' ? this.skills.map(skill => ({ kind: 'skill', skill })) : []; }
+    if (!parent) { return this.state === 'ready' ? [...this.skills.map(skill => ({ kind: 'skill', skill }) as Node), ...this.servers.map(server => ({ kind: 'server', server }) as Node)] : []; }
     return parent.kind === 'skill' ? parent.skill.files.map(file => ({ kind: 'file', skill: parent.skill, file })) : [];
   }
 
@@ -285,6 +314,20 @@ class App {
       item.description = AGENT_TEXT[agent.state] + (agent.managed ? ', managed by your organization' : '');
       item.tooltip = [`${agent.label}: ${item.description}`, ...agent.problems.map(printable)].join('\n');
       item.iconPath = agent.state === 'blocking' ? icon('pass', green) : ['switched-off', 'unprotected'].includes(agent.state) ? icon('error', red) : icon('warning', yellow);
+      return item;
+    }
+    if (node.kind === 'server') {
+      const { server } = node;
+      const item = new vscode.TreeItem(server.name);
+      const warnings = [...new Set(server.findings.map(f => f.text))];
+      item.id = serverKey(server);
+      item.contextValue = server.can_approve ? 'server.approvable' : 'server.refused';
+      item.description = 'MCP server, ' + (server.status === 'changed' ? 'changed, ' : '')
+        + (!server.can_approve ? 'cannot be approved' : warnings.length ? count(warnings.length, 'warning') : 'no warnings found');
+      item.iconPath = !server.can_approve ? icon('error', red) : warnings.length ? icon('warning', yellow) : icon('plug', undefined);
+      item.tooltip = [server.name, server.summary, printable(server.source), `Used by ${names(server.agents)}`, '', `${server.why}.`, ...warnings.map(w => `• ${w}`),
+        ...(server.can_approve ? [] : [server.remove])].join('\n');
+      item.command = { command: 'skillseal.read', title: 'Read', arguments: [node] };
       return item;
     }
     if (node.kind === 'file') {
@@ -465,7 +508,47 @@ class App {
     return this.skills.find(s => s.path === node.skill.path);
   }
 
+  private async openServer(server: McpServer): Promise<void> {
+    const line = Math.max(0, server.line - 1);
+    await vscode.window.showTextDocument(vscode.Uri.file(server.source), { preview: true, selection: new vscode.Range(line, 0, line, 0) });
+  }
+
+  private async approveServer(server: McpServer): Promise<void> {
+    const { message, detail, confirm } = serverQuestion(server);
+    const open = 'Open Its Settings';
+    // The first button is the default. With warnings, that must not be the approval.
+    const answer = await vscode.window.showWarningMessage(message, { modal: true, detail }, ...(server.findings.length ? [open, confirm] : [confirm]));
+    if (answer === open) { return this.openServer(server); }
+    if (answer !== confirm) { return; }
+    await this.busy(`approving ${server.name}...`, () => this.call('approve-server', server.project, { digest: server.digest, accept_warnings: server.findings.length > 0 }));
+    await this.refresh();
+    vscode.window.setStatusBarMessage(`$(check) Skillseal: approved ${server.name}`, 5000);
+  }
+
+  private async removeServer(node?: Node): Promise<void> {
+    if (node?.kind !== 'server') { return; }
+    const answer = await vscode.window.showInformationMessage(`Remove the MCP server ${node.server.name}`, { modal: true, detail: node.server.remove }, 'Open Its Settings');
+    if (answer) { await this.openServer(node.server); }
+  }
+
+  private async serversOn(): Promise<void> {
+    const total = this.status?.mcp?.total ?? 0;
+    const detail = 'An MCP server gives your agent tools. It is a program on this computer or a service on the internet. Skillseal will ask you to approve each one, and again when it changes.'
+      + (this.status?.policy.mode === 'enforce' && total ? `\n\nBlocking is on, so your agents stop until you have approved or removed ${total === 1 ? 'the MCP server' : `the ${total} MCP servers`} found here.` : '');
+    if (!await this.confirm('Check MCP servers too?', detail, 'Check Them')) { return; }
+    await this.call('check-servers', this.folders()[0], { on: true });
+    await this.refresh();
+    if (this.servers.length) { await vscode.commands.executeCommand('skillseal.skills.focus'); }
+  }
+
+  private async serversOff(): Promise<void> {
+    if (!await this.confirm('Stop checking MCP servers?', 'Your agents can then use any MCP server. Your approvals are kept.', 'Stop Checking')) { return; }
+    await this.call('check-servers', this.folders()[0], { on: false });
+    await this.refresh();
+  }
+
   private async read(node?: Node): Promise<void> {
+    if (node?.kind === 'server') { return this.openServer(node.server); }
     const skill = this.skillOf(node);
     if (!skill) { return; }
     const file = node!.kind === 'file' ? node!.file : skill.files[0];
@@ -494,6 +577,10 @@ class App {
   }
 
   private async approve(node?: Node): Promise<void> {
+    if (node?.kind === 'server') {
+      const server = this.servers.find(s => serverKey(s) === serverKey(node.server));
+      return server ? this.approveServer(server) : undefined;
+    }
     const skill = this.skillOf(node);
     if (!skill || !this.status) { return; }
     if (vscode.workspace.textDocuments.some(d => d.isDirty && d.uri.scheme === 'file' && contains(skill.path, d.uri.fsPath))) {
@@ -537,9 +624,9 @@ class App {
 
   private async blockingOn(): Promise<void> {
     if (!this.status) { return; }
-    const waiting = this.skills.length;
-    const detail = 'From now on, your agents stop working as soon as they find a skill you did not approve. This applies to every project on this computer. You can turn it off again.'
-      + (waiting ? `\n\n${count(waiting, 'skill')} found here still ${waiting === 1 ? 'needs' : 'need'} approval, so your agents stop right away.` : '');
+    const servers = this.status.mcp?.checked ? this.servers.length : (this.status.mcp?.total ?? 0), waiting = this.skills.length + servers;
+    const detail = 'From now on, your agents stop working as soon as they find a skill or MCP server you did not approve. This applies to every project on this computer. You can turn it off again.'
+      + (waiting ? `\n\n${amount(this.skills.length, servers)} found here still ${waiting === 1 ? 'needs' : 'need'} approval, so your agents stop right away.` : '');
     if (!await this.confirm('Turn on blocking?', detail, 'Turn On')) { return; }
     const reply = await this.busy('turning on blocking and testing...', () => this.call<CheckReply>('blocking', this.folders()[0], { on: true }));
     await this.refresh();
@@ -547,7 +634,7 @@ class App {
   }
 
   private async blockingOff(): Promise<void> {
-    if (!await this.confirm('Turn blocking off?', 'Your agents can then use skills you did not approve. Skillseal only keeps a log.', 'Turn Off')) { return; }
+    if (!await this.confirm('Turn blocking off?', 'Your agents can then use skills and MCP servers you did not approve. Skillseal only keeps a log.', 'Turn Off')) { return; }
     await this.call('blocking', this.folders()[0], { on: false });
     await this.refresh();
   }

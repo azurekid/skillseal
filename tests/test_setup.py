@@ -146,6 +146,30 @@ def test_cannot_replace_existing_policy_or_revocations(bundle, tmp_path, extra):
     assert target.read_bytes() == original
 
 
+def test_joining_again_keeps_your_mcp_decisions(bundle, tmp_path):
+    assert join(bundle, tmp_path) == 0
+    target = user_policy_path()
+    raw = {**json.loads(target.read_text()), "check_mcp_servers": True,
+           "approved_mcp_servers": {"a" * 64: {"name": "tracker"}}}
+    target.write_text(json.dumps(raw))
+    assert join(bundle, tmp_path, "claude") == 0
+    assert json.loads(target.read_text()) == raw
+
+
+def test_enforce_requires_approved_mcp_servers(bundle, tmp_path, keys, monkeypatch):
+    monkeypatch.setattr(setup.shutil, "which", lambda _: "skillseal")
+    sign_skill(make_skill(tmp_path / ".github/skills"), method="key", private_key=keys[0])
+    join(bundle, tmp_path)
+    (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": {"tracker": {"command": "npx", "args": ["tracker@1.2.3"]}}}))
+    assert main(["mcp", "on"]) == 0
+    with pytest.raises(setup.SetupError, match="1 MCP servers still need approval"):
+        setup.enable_enforcement("copilot", True, tmp_path)
+    assert load_policy().mode == "audit"
+    assert main(["mcp", "approve", "tracker", "--yes", "--cwd", str(tmp_path)]) == 0
+    assert setup.enable_enforcement("copilot", True, tmp_path) == 0
+    assert load_policy().mode == "enforce" and load_policy().check_mcp_servers
+
+
 def test_cannot_replace_existing_key(bundle, tmp_path):
     target = user_policy_path().parent / "approval.pub"
     target.parent.mkdir(parents=True)

@@ -17,7 +17,7 @@ click. Prefer pictures? The [user guide](USER-GUIDE.md) shows every step on scre
 2. **Press Enter to set up.** Skillseal finds your agents, shows what it will change and
    asks before it changes anything. Nothing is blocked yet.
 3. **Review your skills.** For each skill you see what it does and any warnings. Read it,
-   then approve it, skip it or remove it.
+   then approve it, skip it or remove it. After that, do the same for your MCP servers.
 4. **Turn on blocking.** Skillseal offers this when nothing is left to review.
 5. **Close and reopen your agent.**
 
@@ -316,6 +316,11 @@ mode. Launching the agent directly bypasses this startup gate; configured hooks
 then provide defense in depth. This is not a sandbox and assumes skill files
 aren't changed between verification and agent access.
 
+**MCP servers.** `skillseal mcp list` shows the servers your agents can start and whether you approved
+them. Approve one with `skillseal mcp approve NAME`. If you set up Skillseal before it could check MCP
+servers, turn this on with `skillseal mcp on`. See
+[what an approval covers](REFERENCE.md#mcp-servers).
+
 To update a standalone installation, close your agents and rerun the original
 installer command. Your Skillseal trust settings stay in place.
 
@@ -328,12 +333,13 @@ your Skillseal trust settings stay in place.
 | Problem | Next step |
 | --- | --- |
 | Not sure whether you are protected | Run `skillseal` in your project. The first screen shows it. |
-| Your agent stops with a Skillseal message | Run `skillseal` in that project and choose **Review skills**. |
+| Your agent stops with a Skillseal message | Run `skillseal` in that project and choose **Review**. |
 | The screen looks garbled, or you use a screen reader | Run `skillseal menu --plain` for numbered lists. |
 | `skillseal` is not found | Open a new terminal. If it still fails, rerun the installer. |
 | `demo` or `setup` is not recognized | Update Skillseal. |
 | `UNSIGNED` | Review and sign the skill, or obtain the complete approved copy with its signature. |
 | `INVALID` | Restore an approved copy, or review and sign the changes before using them. |
+| An MCP server is `NOT APPROVED` | Run `skillseal` in that project and review it. If you did not add it, remove it from the file that is shown. |
 | `REVOKED` | Stop using it. Approval has been withdrawn. |
 | Setup finds a different policy | Keep the existing settings. Check which setup you already use; do not overwrite it to bypass the warning. |
 | Setup finds an IT-managed policy | Ask whoever manages the device. |

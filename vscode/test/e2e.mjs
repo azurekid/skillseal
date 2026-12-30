@@ -93,13 +93,18 @@ const bar = text => page.locator('.statusbar-item', { hasText: `Skillseal: ${tex
 const row = text => page.locator('.pane-body .monaco-list-row', { hasText: text }).first();
 const dialog = page.locator('.monaco-dialog-box');
 const press = async name => { await dialog.getByRole('button', { name, exact: true }).click(); await dialog.waitFor({ state: 'hidden' }); };
-// The buttons of a row show while the pointer is on it. A refresh can replace the row in between, so point again.
+// The buttons of a row show while the pointer is on it. A refresh can replace the row in between, also during the
+// click, so try again until the question that every button asks is there.
 const action = async (name, title) => {
   for (let i = 0; ; i++) {
     try {
       await row(name).hover({ timeout: 5000 });
-      return await row(name).getByRole('button', { name: title }).click({ timeout: 5000 });
-    } catch (error) { if (i === 9) { throw error; } }
+      await row(name).getByRole('button', { name: title }).click({ timeout: 5000 });
+      return await dialog.waitFor({ timeout: 10_000 });
+    } catch (error) {
+      if (i === 9) { throw error; }
+      console.log(`again: ${title} on ${name}`);
+    }
   }
 };
 const signed = name => fs.existsSync(path.join(skills, name, 'skill.oms.sig'));
@@ -181,6 +186,29 @@ try {
   await page.locator('.notifications-toasts', { hasText: 'different from the approved version' }).waitFor();
   await row('changed, no warnings found').waitFor();
   await shot('vscode-changed');
+  await quiet();
+
+  console.log('an MCP server needs approval too');
+  fs.writeFileSync(path.join(project, '.mcp.json'), JSON.stringify({ mcpServers: { 'issue-tracker': { command: 'npx', args: ['-y', 'issue-tracker-mcp'], env: { API_KEY: 'not-for-the-screen' } } } }, null, 2));
+  await bar('2 to review');
+  await page.locator('.notifications-toasts', { hasText: 'The MCP server issue-tracker needs your approval' }).waitFor();
+  await quiet();
+  await action('issue-tracker', 'Approve This Version');
+  await dialog.getByText('Runs: npx -y issue-tracker-mcp').waitFor();
+  await dialog.getByText('Can download a newer version by itself').waitFor();
+  assert.equal(await dialog.getByText('not-for-the-screen').count(), 0);
+  await shot('vscode-mcp-approve');
+  await press('Open Its Settings');
+  await page.locator('.editor-instance', { hasText: 'issue-tracker-mcp' }).waitFor();
+  await page.locator('.squiggly-warning').first().waitFor();
+  await shot('vscode-mcp');
+  await action('issue-tracker', 'Approve This Version');
+  await press('Approve Anyway');
+  await bar('1 to review');
+  fs.writeFileSync(path.join(project, '.mcp.json'), fs.readFileSync(path.join(project, '.mcp.json'), 'utf8').replace('issue-tracker-mcp', 'issue-tracker-mcp@2.0.0'));
+  await bar('2 to review');
+  await row('MCP server, changed').waitFor();
+  await quiet();
   assert.ok(!fs.existsSync(path.join(project, 'evil')));
   assert.match(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'), /skillseal/);
   await app.close();

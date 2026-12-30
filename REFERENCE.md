@@ -70,6 +70,9 @@ or redirect Skillseal, for example `"disableAllHooks": true` in `.claude/setting
 Hooks installed through managed (administrator) settings cannot be disabled that
 way, so this check is skipped when Skillseal is installed there.
 
+If the policy checks [MCP servers](#mcp-servers), an unapproved server also stops the launch. This is
+the only check that is certain to run before a local server starts.
+
 This gate only covers launches made through `skillseal run`. It does not sandbox
 the agent or prevent skill files from changing between verification and agent
 access; hooks remain useful as defense in depth.
@@ -134,6 +137,72 @@ worktree, the main checkout's skills are included.
 
 `CLAUDE_CONFIG_DIR` and `COPILOT_HOME` are followed when set. Folders added with
 `--add-dir` are not visible to hooks: list them in `skill_roots`.
+
+### MCP servers
+
+An MCP server is approved separately from skills, because it has no folder to sign: it is an entry in a
+settings file. The approval is a SHA-256 digest of:
+
+* the name and the complete entry: command, arguments, variables, headers, address and options. Only
+  `enabled` and `disabled` are left out;
+* the content of the files in the project or plugin that the entry names, such as `server.js` in
+  `node server.js`, the module after `python -m`, or `package.json` for `npm run`;
+* the folder, if a project or plugin brings a program along. The same `node server.js` in another
+  project needs its own approval. `skillseal mcp approve NAME --anywhere` lifts that, for the same entry
+  and files.
+
+Any change needs a new approval, and approving a new version withdraws the previous one.
+Approvals are stored in the user or system policy. A repository policy cannot approve a server or change
+whether servers are checked, not even with `allow_repo_signers`.
+
+**Turning it on.** A new personal setup checks MCP servers. For an existing setup nothing changes until
+you choose **Check MCP servers too**, run `skillseal mcp on`, or turn on blocking from the start screen or
+VS Code. `skillseal setup enforce` does not turn it on, but refuses while a checked server is unapproved.
+The policy `mode` applies to servers as it does to skills.
+
+**Where it looks**
+
+| Agent | Project | User | Plugins |
+| --- | --- | --- | --- |
+| claude | `.mcp.json` | `~/.claude.json`, also per project | Installed plugins, and plugins in skill folders |
+| copilot | `.mcp.json`, `.github/mcp.json`, `.vscode/mcp.json` | `~/.copilot/mcp-config.json`, `mcp.json` of the VS Code profile | `~/.copilot/installed-plugins` |
+| codex | `.codex/config.toml` | `~/.codex/config.toml` | `~/.codex/plugins` |
+| gemini | `.gemini/settings.json` | `~/.gemini/settings.json` | `~/.gemini/extensions` |
+| opencode | `opencode.json(c)`, also in `.opencode` | `~/.config/opencode` | |
+
+Project files are read from the working directory up to the repository root. `CLAUDE_CONFIG_DIR`,
+`COPILOT_HOME`, `CODEX_HOME` and `OPENCODE_CONFIG` are followed in addition to the default folder. Servers
+that you switched off in your agent are skipped where the agent keeps a reliable list. A settings file that
+cannot be read counts as not approved.
+
+**Warnings.** Some findings of the skill scanner also apply to an entry and the files it names. HIGH and
+CRITICAL findings cannot be approved. These are specific to MCP servers, and all `MEDIUM`:
+
+| Rule | Meaning |
+| --- | --- |
+| `SS601` | No exact version (`npx`, `uvx`, `docker run` and similar), so it can change after approval |
+| `SS602` | Address without encryption, other than this computer |
+| `SS603` | Password or key written in a project file |
+| `SS604` | Sets a variable that changes how programs start, such as `NODE_OPTIONS`, `LD_PRELOAD` or `PATH` |
+| `SS605` | Runs its command through a shell |
+| `SS606` | Tools may run without asking (`trust`, `autoApprove`, `alwaysAllow`) |
+| `SS607` | Program or host name comes from a variable |
+| `SS608` | A package file that Skillseal does not open |
+
+Values that look like passwords or keys are shown as `(hidden)` and never written to the policy, the log
+or messages. This recognizes common names and formats, not every secret.
+
+**What it does not cover**
+
+* Skillseal never starts or contacts a server. What a server does, how it describes its tools, and changes
+  behind the same address are not checked.
+* The hook stops tool calls. An agent can start its servers before the first hook runs. Use
+  [`skillseal run`](#verify-before-agent-startup) to check first.
+* Connectors added on claude.ai, servers from `--mcp-config` or `--additional-mcp-config`, servers defined
+  in a subagent, servers added by an SDK, and OpenClaw.
+* Files that a local server loads but the entry does not name, and programs outside the project.
+* `npx` can prefer a copy in the project's `node_modules`. A version tag of a container image can be moved;
+  only `@sha256:` is exact.
 
 ### Manual setup
 
@@ -283,6 +352,8 @@ Example ([`examples/policies/user-policy.json`](examples/policies/user-policy.js
 | `skill_roots` | Extra folders to search for skills. |
 | `allow_repo_signers` | Let a repository's `.skillseal/policy.json` add signers. Default `false`. |
 | `require_ca_issued` | Require CA-issued signing certificates or Sigstore. Reject raw-key signatures, self-issued signing certificates, and CA certificates used as signing certificates. Default `false`; only the authoritative policy controls this requirement. |
+| `check_mcp_servers` | Also require approval for [MCP servers](#mcp-servers). Default `false`; new personal setups turn it on. Only the authoritative policy controls this. |
+| `approved_mcp_servers` | Object mapping digests to `name`, `source` and `summary`. Written by `skillseal mcp approve`. Only the digest decides; the rest is for display. Default `{}`. |
 | `revoked_skills` | Object mapping lowercase `skillseal digest` SHA256 content identifiers to nonempty incident reasons. Default `{}`. Only the authoritative policy supplies these denials; repository layers cannot add or clear them. |
 
 For a complete third-party example, see
@@ -416,7 +487,8 @@ skillseal raises the bar a lot, but it is not a sandbox:
 * **Hook environment.** On macOS and Linux the hook command clears `PYTHONPATH` and `PYTHONHOME`, so a project cannot replace Skillseal's modules. On Windows, use the standalone executable, which ignores both.
 * **Gemini CLI treats exit code 1 as a warning.** skillseal never uses exit 1 to block there; it returns `{"decision":"deny"}`.
 * **File permissions are not signed.** OMS hashes file content, not the executable bit.
-* **Only skill folders are covered.** Single-file commands such as `.claude/commands/*.md`, and instruction files such as `AGENTS.md` and `CLAUDE.md`, are not covered by signature verification.
+* **An approved MCP server is not a checked MCP server.** Skillseal checks how it is started or reached, not what it does. See [what is not covered](#mcp-servers).
+* **Only skill folders and MCP server entries are covered.** Single-file commands such as `.claude/commands/*.md`, instruction files such as `AGENTS.md` and `CLAUDE.md`, and a project's own hooks are not covered.
 * **The built-in scanner is heuristic.** `skillseal scan` checks for a small set of obvious prompt-injection and risky shell/network patterns, rated by destination. It can miss harmful content and flag benign examples; do not treat it as a safety guarantee. Threat intelligence only recognizes indicators that are already known. See [tuning and threat intelligence](ADMINISTRATION.md#tune-scan-results-and-add-threat-intelligence).
 * **Hooks are Preview in VS Code**, and the legacy Local harness is not supported.
 * **OpenClaw is not tested.** Copilot CLI and OpenCode were tested end to end (blocked with an unsigned skill, allowed with a signed one). Real NVIDIA-signed skills verify with their root certificate and fail after any edit.
@@ -449,12 +521,12 @@ have a setup confirmation.
   with `TERM=dumb` and on consoles without cursor movement.
 * `skillseal status --json` prints the same information for scripts and editor extensions.
   It reads only, runs no hooks and always exits 0. `next` is one of `fix-policy`, `set-up`,
-  `fix-project`, `protect`, `review`, `turn-on-blocking` or `nothing`. For a pass/fail result
+  `fix-project`, `protect`, `review`, `check-mcp`, `turn-on-blocking` or `nothing`. For a pass/fail result
   use `check` or `doctor`.
 * `skillseal editor` is the interface for editor extensions. It reads one JSON request from
   stdin, such as `{"action": "status", "project": "/full/path"}`, and prints one JSON answer with
   `protocol`, `ok` and, when refused, `message`. Actions: `status`, `reviews`, `setup`, `protect`,
-  `approve`, `remove`, `blocking`, `test` and `uninstall`. `approve` needs the `digest` from `reviews` and
+  `approve`, `remove`, `approve-server`, `check-servers`, `blocking`, `test` and `uninstall`. `approve` needs the `digest` from `reviews` and
   refuses HIGH and CRITICAL findings. The editor must ask the user before it changes anything.
 * **Set up** creates an EC P-256 key in `~/.skillseal-authorities`, trusts it in the user
   policy and installs user hooks, after one confirmation. If one file cannot be written,
@@ -485,6 +557,10 @@ skillseal scan       DIR... [--fail-on LOW|MEDIUM|HIGH|CRITICAL] [--config JSON]
                      [--threat-intel abusech] [--json] [--sarif FILE] [--agentlens-url HTTPS_URL]
 skillseal verify     DIR... [--policy FILE] [--json] [--no-cache]
 skillseal digest     DIR...             # content identifiers for revoked_skills
+skillseal mcp        list [--cwd DIR] [--json]
+skillseal mcp        approve NAME [--cwd DIR] [--anywhere] [--yes]
+skillseal mcp        withdraw NAME [--cwd DIR]
+skillseal mcp        on|off             # also check MCP servers, or stop doing so
 skillseal hook       AGENT [EVENT]      # called by the agent, reads the hook JSON on stdin
 skillseal doctor     [--agent NAME ...] [--project DIR] [--json]
 skillseal status     [--project DIR] [--json]   # what the start screen shows

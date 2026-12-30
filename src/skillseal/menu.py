@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
-from . import SIGNATURE_FILE, policy as policies, status as state, ui
+from . import SIGNATURE_FILE, mcp, policy as policies, status as state, ui
 from .cli import _default_exe, _print_result, main
 from .discover import AGENTS, discover, project_chain
 from .doctor import FAIL, diagnose
@@ -115,7 +115,8 @@ def _key_files(project: Path, skill: Path | None = None) -> tuple[dict[Path, byt
     if policies.system_policy_path().exists():
         raise SetupError("This machine has a managed system policy. Ask its administrator to authorize a signer.")
     target = policies.user_policy_path().expanduser().absolute()
-    raw = json.loads(target.read_text(encoding="utf-8")) if target.exists() else approval_policy("Personal local key")
+    raw = (json.loads(target.read_text(encoding="utf-8")) if target.exists()
+           else {**approval_policy("Personal local key"), "check_mcp_servers": True})
     authority = Path.home() / ".skillseal-authorities" / uuid.uuid4().hex
     if authority.resolve().is_relative_to(project_chain(project)[-1]) or (
         skill is not None and authority.resolve().is_relative_to(skill)
@@ -282,6 +283,13 @@ def _show(now: state.Status) -> None:
         ui.line("ok", f"{_count(len(now.skills), 'skill')} approved")
     else:
         ui.line("ok", "No skills found here, so nothing to approve")
+    servers = len(now.waiting_servers)
+    if servers:
+        ui.line("warn", f"{servers} of {_count(len(now.servers), 'MCP server')} {'needs' if servers == 1 else 'need'} your approval")
+    elif now.servers and now.policy.check_mcp_servers:
+        ui.line("ok", f"{_count(len(now.servers), 'MCP server')} approved")
+    elif now.servers:
+        ui.line("warn", f"{_count(len(now.servers), 'MCP server')} found, not checked yet", "MCP servers give your agent tools")
 
 
 def _all_set(now: state.Status) -> str:
@@ -308,8 +316,12 @@ def _actions(now: state.Status) -> list[Action]:
         items.append((ui.Option(f"Protect {_names(open_agents)}" if open_agents else "Choose an agent to protect"), _protect))
     if now.waiting:
         items.append((ui.Option(f"Review {_count(len(now.waiting), 'skill')}"), _review))
-    elif now.policy.mode != "enforce" and any(a.protected for a in now.agents) and not now.managed:
-        items.append((ui.Option("Turn on blocking", "unapproved skills then stop your agent"), _turn_on))
+    if now.waiting_servers:
+        items.append((ui.Option(f"Review {_count(len(now.waiting_servers), 'MCP server')}"), _review_servers))
+    if now.next == "check-mcp":
+        items.append((ui.Option("Check MCP servers too", "you approve them one by one"), _check_servers))
+    if not now.waiting and not now.waiting_servers and now.policy.mode != "enforce" and any(a.protected for a in now.agents) and not now.managed:
+        items.append((ui.Option("Turn on blocking", "anything unapproved then stops your agent"), _turn_on))
     if items:
         first, action = items[0]
         items[0] = (ui.Option(first.label, "recommended" + (f", {first.hint}" if first.hint else "")), action)
@@ -518,7 +530,7 @@ def _review(now: state.Status) -> object:
     ui.console().print()
     if note:
         ui.line("ok", printable(note))
-    ui.line("warn" if left else "ok", f"{_count(left, 'skill')} still to review" if left else "Nothing left to review")
+    ui.line("warn" if left else "ok", f"{_count(left, 'skill')} still to review" if left else "No skills left to review")
     return None
 
 
@@ -593,6 +605,91 @@ def _read(review: Review) -> None:
         ui.read_lines(printable(review.files[picked]), review.text(review.files[picked]))
 
 
+def _check_servers(now: state.Status) -> object:
+    ui.say("An MCP server gives your agent tools. It is a program on this computer or a service on")
+    ui.say("the internet. Skillseal will ask you to approve each one, and again when it changes.")
+    if now.policy.mode == "enforce":
+        ui.line("warn", "Blocking is on, so your agents stop until you have approved or removed them.")
+    if not ui.confirm("Check MCP servers from now on?", "Yes, check them", default=True):
+        return _BACK
+    mcp.set_checking(True)
+    return _review_servers(state.collect(now.project)) if now.servers else None
+
+
+def _ignore_servers(now: state.Status) -> object:
+    if not ui.confirm("Stop checking MCP servers? Your agents can then use any MCP server.", "Yes, stop checking"):
+        return _BACK
+    mcp.set_checking(False)
+    ui.line("warn", "MCP servers are no longer checked. Your approvals are kept.")
+    return None
+
+
+def _review_servers(now: state.Status) -> object:
+    waiting = sorted(now.waiting_servers, key=lambda c: (c.server.kind != mcp.PROJECT, c.server.name.casefold()))
+    note = ""
+    for number, checked in enumerate(waiting, start=1):
+        done = _review_server(checked, f"MCP server {number} of {len(waiting)}", now, note)
+        note = done or ""
+        if done is None:
+            break
+    left = len(state.collect(now.project).waiting_servers)
+    ui.clear()
+    ui.console().print()
+    if note:
+        ui.line("ok", printable(note))
+    ui.line("warn" if left else "ok", f"{_count(left, 'MCP server')} still to review" if left else "No MCP servers left to review")
+    return None
+
+
+def _review_server(checked: mcp.Checked, title: str, now: state.Status, note: str = "") -> str | None:
+    """Show one MCP server until it is dealt with. Returns what was done, or None to stop."""
+    server = checked.server
+    found = mcp.warnings(server)
+    while True:
+        ui.clear()
+        if note:
+            ui.console().print()
+            ui.line("ok", printable(note))
+        ui.heading(printable(server.name), title)
+        for label, value in mcp.details(server) if not server.problem else ():
+            ui.say(f"  {label}: {value}")
+        labels = [state.LABELS.get(a, a) for a in server.agents]
+        ui.say(f"  Used by {_names(labels)}, from {_short(server.source)}", "dim")
+        ui.console().print()
+        ui.line("warn", printable(checked.why, 600))
+        for warning in found:
+            ui.line("bad" if warning.severity != "MEDIUM" else "warn", warning.text, printable(warning.place))
+        options = []
+        if server.problem or mcp.refused(found):
+            ui.line("", "Skillseal will not approve this.")
+        elif now.managed:
+            ui.line("", "Your organization decides which MCP servers are approved. Ask your administrator.")
+        else:
+            if not found:
+                ui.line("ok", "No warnings found", "Skillseal does not look at what the server does")
+            options.append(ui.Option("Approve", "exactly this, on this computer"))
+        options += [ui.Option("Skip for now"), ui.Option("How do I remove it?")]
+        picked = ui.select("", options, default=next(i for i, o in enumerate(options) if o.label == "Skip for now"), back="Stop reviewing")
+        if picked is None:
+            return None
+        label = options[picked].label
+        if label == "Skip for now":
+            return ""
+        if label == "How do I remove it?":
+            ui.say(printable(mcp.how_to_remove(server)))
+            ui.pause()
+            continue
+        if found and not ui.confirm("Approve it despite the warnings above?", "Yes, I trust its maker"):
+            continue
+        try:
+            mcp.approve(checked)
+        except (OSError, ValueError) as exc:
+            ui.line("bad", printable(exc))
+            ui.pause()
+            return ""
+        return f"Approved {server.name}"
+
+
 def _put_aside(skill: Path) -> Path:
     """Move a skill out of reach of every agent. Nothing is deleted."""
     target = Path.home() / ".skillseal" / "removed" / f"{skill.name}-{uuid.uuid4().hex[:8]}"
@@ -644,17 +741,22 @@ def _set_mode(mode: str) -> None:
     target = policies.user_policy_path().expanduser().absolute()
     raw = json.loads(target.read_text(encoding="utf-8"))
     raw["mode"] = mode
+    if mode == "enforce":
+        raw.setdefault("check_mcp_servers", True)  # the question names MCP servers too
     _apply({target: _json(raw)})
 
 
 def _turn_on(now: state.Status) -> object:
-    ui.say("From now on, your agents stop working as soon as they find a skill you did not")
-    ui.say("approve. This applies to every project on this computer. Run skillseal in that")
-    ui.say("project to approve the skill, or turn blocking off again under More.")
+    ui.say("From now on, your agents stop working as soon as they find a skill or MCP server you")
+    ui.say("did not approve. This applies to every project on this computer. Run skillseal in that")
+    ui.say("project to approve it, or turn blocking off again under More.")
     if now.waiting:
         ui.console().print()
         ui.line("warn", f"{_count(len(now.waiting), 'skill')} found here still need approval, so your agents stop right away.")
-    if not ui.confirm("Turn on blocking?", "Yes, turn it on", default=not now.waiting):
+    servers = sum(not c.ok for c in now.servers)
+    if servers:
+        ui.line("warn", f"{_count(servers, 'MCP server')} found here still need approval too.")
+    if not ui.confirm("Turn on blocking?", "Yes, turn it on", default=not now.waiting and not servers):
         return _BACK
     _set_mode("enforce")
     _report([a.name for a in now.agents if a.protected], now.project)
@@ -740,13 +842,16 @@ def _more(now: state.Status) -> object:
     if now.configured and not now.error:
         items += [
             (ui.Option("Test the protection", "tries an unapproved skill on every agent"), _test),
-            (ui.Option("List all skills and trusted approvers"), lambda s: main(["check", "--cwd", str(s.project)])),
+            (ui.Option("List all skills, MCP servers and trusted approvers"), lambda s: main(["check", "--cwd", str(s.project)])),
             (ui.Option("Protect more agents"), _add_agent),
         ]
         if now.policy.mode == "enforce" and not now.managed:
             items.append((ui.Option("Turn blocking off", "watch only"), _turn_off))
         elif not now.managed and any(a.protected for a in now.agents):
             items.append((ui.Option("Turn on blocking"), _turn_on))
+        if not now.managed:
+            items.append((ui.Option("Stop checking MCP servers"), _ignore_servers) if now.policy.check_mcp_servers
+                         else (ui.Option("Check MCP servers too"), _check_servers))
         items += [
             (ui.Option("Remove protection from an agent"), _remove),
             (ui.Option("Approve with a certificate, Sigstore or another key"), lambda s: _sign_local(s.project)),
