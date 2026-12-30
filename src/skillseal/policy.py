@@ -9,6 +9,10 @@ When a system or user policy exists it is authoritative. A repository policy is
 then only merged in when that policy sets "allow_repo_signers": true, so a
 cloned repository can never make your machine trust its own signing key.
 Without either, repository roots may be discovered but no signer is trusted.
+
+Agents pass project-controlled environment variables to hooks (Claude Code from
+`env` in .claude/settings.json, Gemini CLI from .env). A user policy location that
+such a variable moves into the project is therefore refused, not trusted.
 """
 
 from __future__ import annotations
@@ -19,6 +23,8 @@ import os
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from .discover import project_chain
 
 MODES = ("enforce", "warn", "audit")
 SIGNER_TYPES = ("sigstore", "certificate", "public_key")
@@ -122,6 +128,29 @@ def repo_policy_path(project: Path) -> Path:
     return project / ".skillseal" / "policy.json"
 
 
+def _real_home() -> Path:
+    """Home folder from the account database: $HOME can be set by a project."""
+    try:
+        import pwd
+
+        return Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+    except (ImportError, KeyError, OSError):
+        return Path(os.path.expanduser("~")).resolve()
+
+
+def inside_project(path: Path, folders: list[Path]) -> Path | None:
+    """The project that contains path, if any. A home folder kept in Git is not a project."""
+    home = _real_home()
+    target = Path(os.path.abspath(path))
+    for folder in folders:
+        top = project_chain(folder)[-1]
+        if home.is_relative_to(top):
+            continue
+        if target.is_relative_to(top) or target.resolve().is_relative_to(top):
+            return top
+    return None
+
+
 def _read(path: Path) -> dict | None:
     if not path.is_file():
         return None
@@ -171,35 +200,62 @@ def _layer(data: dict, path: Path) -> Policy:
     )
 
 
-def load_policy(project: Path | None = None, explicit: Path | None = None) -> Policy:
-    """Build the effective policy. Raises PolicyError on any malformed layer."""
+def _repo_policies(folders: list[Path]) -> list[Policy]:
+    """The nearest repository policy of each folder, with skill_roots made absolute."""
+    found: dict[str, Policy] = {}
+    for start in folders:
+        for folder in project_chain(start):
+            path = repo_policy_path(folder)
+            data = _read(path)
+            if data is None:
+                continue
+            if str(path) not in found:
+                policy = _layer(data, path)
+                if folder != start.resolve():
+                    # Written relative to the repository, not to the subfolder the agent is in.
+                    policy.skill_roots = [str(_resolve(folder, r)) for r in policy.skill_roots]
+                found[str(path)] = policy
+            break
+    return list(found.values())
+
+
+def load_policy(project: Path | None = None, explicit: Path | None = None,
+                also: list[Path] | None = None) -> Policy:
+    """Build the effective policy. Raises PolicyError on any malformed layer.
+
+    `also` lists more folders of the same agent session (see discover.session_dirs).
+    """
     if explicit is not None:
         data = _read(explicit)
         if data is None:
             raise PolicyError(f"policy file not found: {explicit}")
         return _layer(data, explicit)
 
+    folders = [project, *(also or [])] if project is not None else []
     authoritative: Policy | None = None
-    for path in (system_policy_path(), user_policy_path()):
-        data = _read(path)
+    system, user = system_policy_path(), user_policy_path()
+    data = _read(system)
+    if data is not None:
+        authoritative = _layer(data, system)
+    else:
+        owner = inside_project(user, folders)
+        if owner is not None:
+            raise PolicyError(
+                f"the environment (SKILLSEAL_POLICY, XDG_CONFIG_HOME or HOME) places the user policy at {user}, "
+                f"inside the project {owner}; a project may not supply its own trust policy "
+                "(for a one-off check use --policy)"
+            )
+        data = _read(user)
         if data is not None:
-            authoritative = _layer(data, path)
-            break
+            authoritative = _layer(data, user)
 
-    repo: Policy | None = None
-    if project is not None:
-        rp = repo_policy_path(project)
-        data = _read(rp)
-        if data is not None:
-            repo = _layer(data, rp)
-
+    repos = _repo_policies(folders)
     # A repo must never be able to trust its own signer or relax the mode: without a
     # system or user policy, only its extra skill_roots are used (and nothing is trusted).
-    if authoritative is None:
-        return Policy(skill_roots=list(repo.skill_roots) if repo else [], sources=[])
-    if repo is not None:
-        authoritative.skill_roots += [r for r in repo.skill_roots if r not in authoritative.skill_roots]
-        if authoritative.allow_repo_signers:
-            authoritative.signers += repo.signers
-            authoritative.sources += repo.sources
-    return authoritative
+    merged = authoritative if authoritative is not None else Policy()
+    for repo in repos:
+        merged.skill_roots += [r for r in repo.skill_roots if r not in merged.skill_roots]
+        if merged.allow_repo_signers:
+            merged.signers += repo.signers
+            merged.sources += repo.sources
+    return merged

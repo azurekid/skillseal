@@ -5,20 +5,21 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 from . import SKILL_FILE, __version__, cache
 from .agentlens import scan_agentlens_batched
-from .discover import AGENTS, discover
+from .discover import AGENTS, discover, session_dirs
+from .doctor import FAIL, diagnose, managed, project_overrides
 from .hooks import run_hook
-from .install import install, uninstall
+from .install import default_exe as _default_exe, install, uninstall
 from .policy import GITHUB_ISSUER, MODES, Policy, PolicyError, load_policy, repo_policy_path, user_policy_path
 from .scan import (RULES, SEVERITIES, Finding, ScanConfig, ScanError, extract_indicators, finalize, load_config,
                    scan_exceeds_threshold, scan_file, scan_skill)
-from .sign import SignError, remove_signature, run_scanner, sign_skill
+from .sign import SignError, content_digest, remove_signature, run_scanner, sign_skill
+from .text import printable
 from .verify import Result, _walk, verify_skill
 
 
@@ -88,11 +89,11 @@ def _print_check(results: list[Result], policy: Policy, agents: list[str]) -> No
 
 def _print_result(result: Result) -> None:
     label = "OK" if result.ok else result.status.upper()
-    print(f"  {label}  {_display_path(result.path)}")
+    print(f"  {label}  {printable(_display_path(result.path))}")
     if result.signer:
         print(f"    Signer: {result.signer}")
     for reason in result.reasons[:20]:
-        print(f"    - {reason}")
+        print(f"    - {printable(reason)}")
     if len(result.reasons) > 20:
         print(f"    ... {len(result.reasons) - 20} more reasons (use --json to see all)")
 
@@ -160,7 +161,10 @@ def cmd_sign(a) -> int:
         try:
             if scanner:
                 try:
+                    scanned = content_digest(skill)
                     ok, out = run_scanner(scanner, skill)
+                    if ok and content_digest(skill) != scanned:
+                        raise SignError("skill files changed while they were being scanned; not signing")
                 except SignError:
                     remove_signature(skill)
                     raise
@@ -206,6 +210,7 @@ def cmd_scan(a) -> int:
     failed = False
     errors = False
     report = []
+    everything: list[Finding] = []
     for skill in skills:
         try:
             if a.agentlens_url:
@@ -229,26 +234,31 @@ def cmd_scan(a) -> int:
                     findings += online.findings(indicators, config)
             findings = finalize(skill, findings, config)
         except ScanError as exc:
-            print(f"[ERROR] {exc}", file=sys.stderr)
+            print(f"[ERROR] {printable(exc)}", file=sys.stderr)
             report.append({"skill": str(skill), "error": str(exc), "findings": []})
             errors = True
             continue
         report.append({"skill": str(skill), "findings": [f.to_dict() for f in findings]})
+        everything += findings
         failed = failed or scan_exceeds_threshold(findings, a.fail_on)
         if a.json:
             continue
         if not findings:
-            print(f"[CLEAN] {skill}: no {source} findings")
+            print(f"[CLEAN] {printable(skill)}: no {source} findings")
             continue
         for finding in findings:
             label = f"SUPPRESSED {finding.severity}" if finding.suppressed else finding.severity
-            line = f"[{label}] {finding.path}:{finding.line}: {finding.description} [fp:{finding.fingerprint}]"
+            line = f"[{label}] {printable(finding.path)}:{finding.line}: {printable(finding.description)} [fp:{finding.fingerprint}]"
             print(line + (f" - {finding.suppressed}" if finding.suppressed else ""))
         active = [f for f in findings if not f.suppressed]
-        print(f"[SUMMARY] {skill}: {len(active)} finding(s), {len(findings) - len(active)} suppressed; "
+        print(f"[SUMMARY] {printable(skill)}: {len(active)} finding(s), {len(findings) - len(active)} suppressed; "
               f"blocking at {a.fail_on}: {'yes' if scan_exceeds_threshold(findings, a.fail_on) else 'no'}")
     if a.json:
         print(json.dumps(report, indent=2))
+    if a.sarif:
+        from .sarif import to_sarif
+
+        Path(a.sarif).write_text(json.dumps(to_sarif(everything), indent=2) + "\n", encoding="utf-8")
     if errors:
         return 2
     return 1 if failed else 0
@@ -282,12 +292,15 @@ def cmd_check(a) -> int:
     cwd = Path(a.cwd).resolve()
     policy = load_policy(project=cwd, explicit=Path(a.policy) if a.policy else None)
     agents = a.agent or list(AGENTS)
-    skills = discover(agents, cwd, policy.skill_roots)
+    skills = discover(agents, cwd, policy.skill_roots, nested=True)
     results = [verify_skill(s, policy, use_cache=not a.no_cache) for s in skills]
     if a.json:
         _print_results(results, True)
     else:
         _print_check(results, policy, agents)
+    # Not part of the result: signatures are fine, but the hooks may never run here.
+    for reason in dict.fromkeys(r for agent in agents if not managed(agent) for r in project_overrides(agent, [cwd])):
+        print(f"Warning: this project weakens the guard: {printable(reason)}", file=sys.stderr)
     return 0 if all(r.ok for r in results) else 1
 
 
@@ -299,7 +312,7 @@ def cmd_run(a) -> int:
     cwd = Path(a.cwd).resolve()
     try:
         policy = load_policy(project=cwd, explicit=Path(a.policy) if a.policy else None)
-        skills = discover([a.agent], cwd, policy.skill_roots)
+        skills = discover([a.agent], cwd, policy.skill_roots, nested=True)
         results = [verify_skill(skill, policy, use_cache=False) for skill in skills]
     except (OSError, PolicyError, ValueError) as exc:
         print(f"skillseal: cannot verify skills; refusing to start command ({exc})", file=sys.stderr)
@@ -312,6 +325,13 @@ def cmd_run(a) -> int:
             _print_result(result)
         return 1
 
+    weakened = [] if managed(a.agent) else project_overrides(a.agent, session_dirs(a.agent, cwd))
+    if weakened:
+        print("skillseal: refusing to start command; this project weakens the guard:", file=sys.stderr)
+        for reason in weakened:
+            print(f"  - {printable(reason)}", file=sys.stderr)
+        return 1
+
     print(f"skillseal: pre-launch verification passed ({len(results)} skills)", file=sys.stderr)
     try:
         return subprocess.run(command, cwd=cwd, check=False).returncode
@@ -320,16 +340,23 @@ def cmd_run(a) -> int:
         return 127
 
 
+def cmd_doctor(a) -> int:
+    checks = diagnose(a.agent or [x for x in AGENTS if x != "openclaw"], Path(a.project).resolve(), bool(a.agent))
+    if a.json:
+        print(json.dumps([c.__dict__ for c in checks], indent=2))
+    else:
+        for check in checks:
+            print(f"{check.level:4}  {printable(check.title)}")
+            if check.detail:
+                print(f"      {printable(check.detail)}")
+        failed = sum(c.level == FAIL for c in checks)
+        print(f"\n{failed} problem(s) found." if failed else
+              "\nThe installed hooks work. Restart your agent if you just installed them.")
+    return 1 if any(c.level == FAIL for c in checks) else 0
+
+
 def cmd_hook(a) -> int:
     return run_hook(a.agent, a.event or "", sys.stdin.read())
-
-
-def _default_exe() -> str:
-    if getattr(sys, "frozen", False):  # standalone build: point hooks at this binary
-        return sys.executable
-    # Agents started from a desktop launcher often lack ~/.local/bin on PATH, so use an absolute path.
-    found = shutil.which("skillseal")
-    return os.path.abspath(found) if found else "skillseal"
 
 
 def cmd_install(a) -> int:
@@ -364,7 +391,23 @@ def cmd_demo(a) -> int:
 def cmd_menu(a) -> int:
     from .menu import run_menu
 
-    return run_menu()
+    return run_menu(plain=getattr(a, "plain", False))
+
+
+def cmd_status(a) -> int:
+    from .status import LABELS, collect
+
+    now = collect(Path(a.project))
+    if a.json:
+        print(json.dumps(now.to_dict(), indent=2))
+        return 0
+    print(f"Project:  {printable(_display_path(str(now.project)))}")
+    print(f"Approval: {'cannot be used: ' + printable(now.error) if now.error else now.policy.mode if now.configured else 'not set up'}")
+    for agent in now.agents:
+        print(f"{LABELS[agent.name]}: {agent.state}")
+    print(f"Skills:   {len(now.skills)} found, {len(now.waiting)} waiting for approval")
+    print(f"Next:     {now.next}" + ("" if now.next == "nothing" else "  (run: skillseal)"))
+    return 0
 
 
 def cmd_setup(a) -> int:
@@ -397,8 +440,14 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd")
     p.set_defaults(func=cmd_menu)
 
-    s = sub.add_parser("menu", help="open the guided interactive menu")
+    s = sub.add_parser("menu", help="open the start screen (same as skillseal without a command)")
+    s.add_argument("--plain", action="store_true", help="numbered lists instead of arrow keys, for example for screen readers")
     s.set_defaults(func=cmd_menu)
+
+    s = sub.add_parser("status", help="show what is protected, which skills need approval and the next step")
+    s.add_argument("--project", default=".")
+    s.add_argument("--json", action="store_true", help="machine-readable, for editors and scripts")
+    s.set_defaults(func=cmd_status)
 
     s = sub.add_parser("demo", help="try signed starter skills without changing your settings")
     s.set_defaults(func=cmd_demo)
@@ -464,6 +513,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="opt in to abuse.ch lookups (URLhaus, ThreatFox, MalwareBazaar) with ABUSECH_AUTH_KEY; "
                         "sends hostnames, URLs and file hashes, never file contents")
     s.add_argument("--json", action="store_true", help="print findings, fingerprints and suppressions as JSON")
+    s.add_argument("--sarif", metavar="FILE", help="also write findings as SARIF 2.1.0, for example for GitHub code scanning")
     s.add_argument("--agentlens-url", metavar="HTTPS_URL",
                    help="opt in to uploading skill files to this AgentLens base URL; review its retention policy first")
     s.set_defaults(func=cmd_scan)
@@ -486,6 +536,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--json", action="store_true")
     s.add_argument("--no-cache", action="store_true")
     s.set_defaults(func=cmd_check)
+
+    s = sub.add_parser("doctor", help="run the installed hooks against an unsigned test skill and find what weakens them")
+    s.add_argument("--agent", action="append", choices=[x for x in AGENTS if x != "openclaw"],
+                   help="agent that must be guarded; repeatable (default: every agent found)")
+    s.add_argument("--project", default=".", help="project whose settings are checked (default: current folder)")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(func=cmd_doctor)
 
     s = sub.add_parser("run", help="verify skills before starting an agent command")
     s.add_argument("--agent", required=True, choices=AGENTS, help="agent whose skills will be verified")

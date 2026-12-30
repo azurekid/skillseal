@@ -33,7 +33,7 @@ MAX_ONLINE_LOOKUPS = 150
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _DOMAIN = re.compile(r"^(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$")
 _COMMENT = re.compile(r"(?:^|\s)#.*$")
-_HOSTS_FILE_SINKS ={"0.0.0.0", "127.0.0.1", "::", "::1"}
+_HOSTS_FILE_SINKS = {"0.0.0.0", "127.0.0.1", "::", "::1"}
 # Text formats MalwareBazaar never holds as samples; skipped to save lookups.
 _NOT_SAMPLES = {".md", ".markdown", ".txt"}
 
@@ -131,7 +131,8 @@ def feed_findings(indicators: Indicators, feeds: list[Feed]) -> list[Finding]:
                 findings.append(Finding(path, line, "CRITICAL", f"TI-FEED host listed in {feed.name}: {host}", "TI-FEED"))
         for digest, path in indicators.files.items():
             if digest in feed.hashes:
-                findings.append(Finding(path, 1, "CRITICAL", f"TI-FEED file SHA-256 listed in {feed.name}", "TI-FEED"))
+                findings.append(Finding(path, 1, "CRITICAL", f"TI-FEED file SHA-256 listed in {feed.name}", "TI-FEED",
+                                        span=0))
     return findings
 
 
@@ -275,5 +276,5 @@ class AbuseCh:
         for digest, path in files.items():
             verdict = self.malwarebazaar(digest)
             if verdict:
-                result.append(Finding(path, 1, "CRITICAL", f"TI-MALWAREBAZAAR {verdict}", "TI-MALWAREBAZAAR"))
+                result.append(Finding(path, 1, "CRITICAL", f"TI-MALWAREBAZAAR {verdict}", "TI-MALWAREBAZAAR", span=0))
         return result

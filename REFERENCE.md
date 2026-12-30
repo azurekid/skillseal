@@ -65,9 +65,30 @@ start the child command on any failure, including when policy mode is `warn` or
 `audit`. The command is passed directly to the operating system; no shell is
 used. Replace `copilot` with the agent name and its executable.
 
+It also refuses to start when the project's own files switch off the agent's hooks
+or redirect Skillseal, for example `"disableAllHooks": true` in `.claude/settings.json`.
+Hooks installed through managed (administrator) settings cannot be disabled that
+way, so this check is skipped when Skillseal is installed there.
+
 This gate only covers launches made through `skillseal run`. It does not sandbox
 the agent or prevent skill files from changing between verification and agent
 access; hooks remain useful as defense in depth.
+
+### Test the installed hooks
+
+```text
+skillseal doctor [--agent NAME ...] [--project DIR] [--json]
+```
+
+`doctor` runs each installed hook exactly as written in the agent's configuration
+against a temporary unsigned skill. It reports hooks that are missing, broken,
+outdated, or do not block; an unusable policy; and project settings that disable or
+redirect the guard. Exit code 1 means at least one `FAIL`. It cannot prove that the
+agent itself loads its hooks: test that once by hand.
+
+Hooks in the project's own files are run only when they are exactly what `skillseal install`
+writes on this machine. Anything else is reported as unprotected and never started, because
+a cloned repository can contain any command.
 
 #### Cross-platform test coverage
 
@@ -94,19 +115,29 @@ The VS Code Copilot target also reads a repository's `.claude/settings.json`. So
 ### Where each agent loads skills
 
 Project folders are searched from the working directory up to the repository root.
+For Claude Code and Gemini CLI, the folder in which the session started is searched
+too, so `cd` does not drop skills that are already loaded.
+
+Claude Code also loads `<subfolder>/.claude/skills` when it first works on a file in
+that subfolder. The hook checks those skills before that call; `check`, `run` and
+`setup` search all subfolders (except when started in your home folder). In a linked
+worktree, the main checkout's skills are included.
 
 | Agent | Project | User |
 | --- | --- | --- |
 | claude | `.claude/skills` | `~/.claude/skills`, `~/.claude/plugins` |
-| copilot | `.github/skills`, `.claude/skills`, `.agents/skills` | `~/.copilot/skills`, `~/.claude/skills`, `~/.agents/skills` |
+| copilot | `.github/skills`, `.claude/skills`, `.agents/skills` | `~/.copilot/skills`, `~/.copilot/installed-plugins`, `COPILOT_SKILLS_DIRS`, `skillDirectories` in `~/.copilot/settings.json`, `~/.claude/skills`, `~/.agents/skills` |
 | codex | `.agents/skills` | `~/.agents/skills`, `/etc/codex/skills` |
 | gemini | `.gemini/skills`, `.agents/skills` | `~/.gemini/skills`, `~/.agents/skills`, `~/.gemini/extensions` |
 | opencode | `.opencode/skills`, `.claude/skills`, `.agents/skills` | `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` |
 | openclaw | `skills`, `.agents/skills` | `~/.agents/skills`, `~/.openclaw/skills` |
 
+`CLAUDE_CONFIG_DIR` and `COPILOT_HOME` are followed when set. Folders added with
+`--add-dir` are not visible to hooks: list them in `skill_roots`.
+
 ### Manual setup
 
-Prefer [guided setup](GETTING-STARTED.md#join-your-team). If an administrator
+Prefer [guided setup](GETTING-STARTED.md#option-a-use-approvals-from-someone-you-trust). If an administrator
 supplies separate policy files instead of a team package:
 
 1. Obtain `policy.json` and its referenced public-key or certificate files
@@ -280,6 +311,11 @@ Where policies are read from:
 2. User: `$SKILLSEAL_POLICY` or `~/.config/skillseal/policy.json` (uses `XDG_CONFIG_HOME` when set).
 3. Repository: `.skillseal/policy.json` (create with `skillseal init --scope repo`). A repository can only add `skill_roots`. It can never change the mode, and it can only add signers when the system or user policy sets `allow_repo_signers: true`. Without a system or user policy nothing is trusted, so everything is blocked.
 
+Agents pass variables from project files (`env` in `.claude/settings.json`, `.env` for
+Gemini CLI) on to hooks. If such a variable would place the user policy *inside the
+current project*, Skillseal refuses it with a policy error and blocks. Use
+`--policy FILE` for a deliberate one-off check. A system policy is not affected.
+
 ### What verification checks
 
 For each skill folder (a folder with `SKILL.md`):
@@ -375,7 +411,9 @@ skillseal raises the bar a lot, but it is not a sandbox:
 * **A user who controls their machine can remove the hooks.** skillseal protects people and teams against poisoned skills, not against themselves. See [Hooks that users cannot switch off](ADMINISTRATION.md#hooks-that-users-cannot-switch-off).
 * **Malicious repositories do not bring the guard.** That is why you install with `--scope user`.
 * **Standalone builds** are made with PyInstaller for Windows x64, macOS arm64 and Linux x64 (glibc 2.35+). They are not Authenticode or Apple Developer ID signed; integrity comes from the SHA256 checksums and GitHub build provenance.
-* **Copilot hook timeouts fail open** (documented by GitHub). The check is cached and the timeout is 60 seconds, but a hook that hangs lets the call through.
+* **Copilot hook timeouts fail open** (documented by GitHub). The hook therefore decides by itself after 45 seconds, before the 60-second timeout, and blocks in enforce mode. A hook process that the system stalls completely can still let the call through.
+* **A project can switch hooks off.** In Claude Code, Copilot, Gemini CLI and Codex, project settings can disable your user hooks, and a hook that does not run cannot object. `skillseal run` refuses such projects and `skillseal doctor` and `check` report them. Only [managed hooks](ADMINISTRATION.md#hooks-that-users-cannot-switch-off) prevent it.
+* **Hook environment.** On macOS and Linux the hook command clears `PYTHONPATH` and `PYTHONHOME`, so a project cannot replace Skillseal's modules. On Windows, use the standalone executable, which ignores both.
 * **Gemini CLI treats exit code 1 as a warning.** skillseal never uses exit 1 to block there; it returns `{"decision":"deny"}`.
 * **File permissions are not signed.** OMS hashes file content, not the executable bit.
 * **Only skill folders are covered.** Single-file commands such as `.claude/commands/*.md`, and instruction files such as `AGENTS.md` and `CLAUDE.md`, are not covered by signature verification.
@@ -401,26 +439,31 @@ skillseal reuses OMS and adds the missing parts: a trust policy, stricter verifi
 
 ### Command reference
 
-Run `skillseal` without arguments, or `skillseal menu`, in an interactive
-terminal for the numbered menu. It wraps the existing checks, setup and
-enforcement flows and adds guided local scanning/signing. Existing commands
-remain noninteractive unless they already have a setup confirmation.
+Run `skillseal` without arguments in an interactive terminal for the start screen. It
+shows the state of each agent and the skills of the current project, and offers the next
+step: set up, protect, review, turn on blocking. Other actions are under **More**. The same
+actions are available as the commands below, which stay noninteractive unless they already
+have a setup confirmation.
 
-Personal-key setup asks for permission before generating an EC P-256 key
-outside the project, adding its public key to the user policy and installing
-hooks. These are separate confirmations. Existing policies are backed up and
-keep their mode, signers and revocations; new policies start in audit mode.
-It refuses managed system policies and `require_ca_issued` policies.
-
-Local signing requires confirmation before scanning (a failed/rejected scan
-removes prior approval) and again before replacing a signature. HIGH/CRITICAL
-findings block signing. The menu verifies each new signature against the
-effective policy and explicitly reports when a signed skill is still untrusted.
-It never automatically trusts an existing key or certificate. Menu actions
-report failures and return to the menu; Ctrl+C exits and EOF ends input.
+* `skillseal menu --plain` uses numbered lists instead of arrow keys. This is automatic
+  with `TERM=dumb` and on consoles without cursor movement.
+* `skillseal status --json` prints the same information for scripts and editor extensions.
+  It reads only, runs no hooks and always exits 0. `next` is one of `fix-policy`, `set-up`,
+  `fix-project`, `protect`, `review`, `turn-on-blocking` or `nothing`. For a pass/fail result
+  use `check` or `doctor`.
+* **Set up** creates an EC P-256 key in `~/.skillseal-authorities`, trusts it in the user
+  policy and installs user hooks, after one confirmation. If one file cannot be written,
+  none are changed. New policies start in audit mode; existing ones keep their mode, signers
+  and revocations and are backed up. Managed system policies are never changed.
+* **Review** scans locally without running or uploading anything. HIGH and CRITICAL findings
+  cannot be approved; MEDIUM findings need a second confirmation. A skill that changes while
+  you review it is refused. Each signature is verified against the effective policy.
+* **Approve with a certificate, Sigstore or another key** under **More** offers the other
+  signing methods. A failed or rejected scan there removes the skill's previous approval, and
+  an existing key or certificate is never trusted automatically.
 
 ```text
-skillseal [menu]                       # interactive terminal only
+skillseal [menu] [--plain]             # interactive terminal only
 skillseal demo                         # isolated embedded signature demonstration
 skillseal setup      [--bundle TEAM.zip] [--agent NAME] [--project DIR] [--yes]
 skillseal setup organization [--name NAME] [--repository OWNER/REPO] [--branch main]
@@ -434,10 +477,12 @@ skillseal uninstall  AGENT... [--scope project|user] [--project DIR]
 skillseal sign       DIR... (--scan CMD | --no-scan) [--method sigstore|key|certificate]
                      [--private-key PEM] [--signing-certificate PEM] [--certificate-chain PEM ...]
 skillseal scan       DIR... [--fail-on LOW|MEDIUM|HIGH|CRITICAL] [--config JSON] [--ioc-feed FILE ...]
-                     [--threat-intel abusech] [--json] [--agentlens-url HTTPS_URL]
+                     [--threat-intel abusech] [--json] [--sarif FILE] [--agentlens-url HTTPS_URL]
 skillseal verify     DIR... [--policy FILE] [--json] [--no-cache]
 skillseal digest     DIR...             # content identifiers for revoked_skills
 skillseal hook       AGENT [EVENT]      # called by the agent, reads the hook JSON on stdin
+skillseal doctor     [--agent NAME ...] [--project DIR] [--json]
+skillseal status     [--project DIR] [--json]   # what the start screen shows
 skillseal run        --agent AGENT [--cwd DIR] [--policy FILE] -- COMMAND [ARG...]
 ```
 

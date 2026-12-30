@@ -1,6 +1,67 @@
 # Changelog
 
-## 0.4.7
+## Unreleased
+
+**After upgrading, run `skillseal install AGENT --scope user` (or setup) again and then
+`skillseal doctor`.** Hook commands changed; Codex asks you to approve them again.
+
+### Easier to use
+
+- New start screen. `skillseal` shows whether each agent is protected and which skills need
+  approval, and preselects the next step. Arrow keys work on macOS, Linux and Windows;
+  `skillseal menu --plain` keeps numbered lists.
+- Set up in one confirmation: it finds your agents, creates a personal approval key, connects
+  all agents at once and tests them. If one file cannot be written, nothing changes.
+- Review skills on screen: findings in plain language, files with hidden characters visible,
+  then approve, skip or remove. Removed skills move to `~/.skillseal/removed`.
+- Turn blocking on or off and remove protection without editing files.
+- The installers open Skillseal when they finish. Set `SKILLSEAL_NO_SETUP=1` to prevent this;
+  scripts and CI are not affected.
+- `skillseal status [--json]` for scripts and editor extensions.
+- A [user guide](USER-GUIDE.md) with screenshots.
+
+### Guard bypasses closed
+
+- Refuse a user policy that the environment places inside the current project. Claude
+  Code and Gemini CLI pass project-defined variables to hooks, so a repository could
+  supply its own policy and signer. A cache inside the project is ignored.
+- Keep checking the skills of the folder in which a session started after `cd`.
+- Check Claude Code skills in subfolders before the call that loads them, and the main
+  checkout's skills in worktrees. `check`, `run` and `setup` search subfolders.
+- Check Copilot plugins, `COPILOT_SKILLS_DIRS`, `skillDirectories`, `COPILOT_HOME` and
+  `CLAUDE_CONFIG_DIR`. **Unsigned skills there now block in enforce mode.**
+- Visit each folder once during discovery. Symlink loops could stall the hook until
+  Copilot's timeout, which allows the call. The hook now also decides after 45 seconds.
+- Fail verification when a folder inside a skill cannot be read; its files were ignored.
+- Clear `PYTHONPATH` and `PYTHONHOME` in hook commands on macOS and Linux, and remove the
+  undocumented `SKILLSEAL_BIN` override from the OpenCode and OpenClaw plugins.
+- `skillseal run` refuses projects that disable the agent's hooks or redirect Skillseal.
+- Escape control and invisible characters in names, so a file name cannot forge output
+  in terminals, CI logs or the agent's context.
+- Sign only what was scanned: a skill that changes during or after the scan is refused.
+- Report malformed signatures as invalid instead of stopping the whole check.
+
+### Added
+
+- `skillseal doctor` runs the installed hooks against an unsigned skill. Hooks from project
+  files run only if they are identical to what Skillseal writes.
+- Scan rules for invisible text, concealment, remote instructions, guard tampering,
+  obfuscated code, reverse shells, persistence, secret files, executables and risky
+  frontmatter. See the [rule table](ADMINISTRATION.md#tune-scan-results-and-add-threat-intelligence).
+- Scan wrapped sentences, continued commands, look-alike letters and UTF-16 text.
+  UTF-16 files were previously skipped as binary.
+- `skillseal scan --sarif FILE`.
+
+### Fixed
+
+- Repair AgentLens scanning on `main`: a merge left `_collect` broken, so every upload
+  failed and approval runs that use it removed existing signatures.
+- Bind suppressions of whole-file findings to the file's SHA-256. A replaced binary could
+  keep its suppression. Existing suppressions of `SS401` and file-level findings must be renewed.
+- Limit the audit log to about 10 MB and make new logs readable by the owner only.
+- Find the repository policy from subfolders. Fix broken links in the documentation.
+
+### Previously merged
 
 - Present Skillseal as part of the AgentLens family, with cross-links between
   the projects. The package, `skillseal` command, action, configuration paths
@@ -37,6 +98,9 @@
 - Reject non-boolean `allow_repo_signers` and non-list `trusted_signers` or
   `skill_roots` in policies. A quoted `"false"` previously trusted repository
   signers. Affected policies now fail closed with a policy error.
+
+## 0.4.7
+
 - Reject `.git` directories and pointer files inside skills during signing and
   verification, including nested and case-variant entries. Previously ignored
   Git metadata could change without invalidating approval. Rejection happens

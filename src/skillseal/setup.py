@@ -99,7 +99,9 @@ def _apply(files: dict[Path, bytes]) -> None:
             if previous is not None:
                 backup = path.with_name(path.name + f".backup-{backup_id}")
                 _atomic(backup, previous)
-                print(f"Backup: {backup}")
+                home = Path.home()
+                shown = Path("~", backup.relative_to(home)) if backup.is_relative_to(home) else backup
+                print(f"Backup: {shown}")
             changed.append(path)
             _atomic(path, content)
     except (OSError, KeyboardInterrupt):
@@ -222,7 +224,7 @@ def join_team(bundle: Path, agent: str, exe: str, yes: bool, cwd: Path) -> int:
     plan.update({public_path: public, target: _json(policy)})
     _apply(plan)
     effective = load_policy(project=cwd)
-    results = [verify_skill(skill, effective) for skill in discover([agent], cwd, effective.skill_roots)]
+    results = [verify_skill(skill, effective) for skill in discover([agent], cwd, effective.skill_roots, nested=True)]
     failed = sum(not result.ok for result in results)
     print("\nSetup complete")
     print("  OK  Organization trust configured")
@@ -230,7 +232,7 @@ def join_team(bundle: Path, agent: str, exe: str, yes: bool, cwd: Path) -> int:
     print(f"  Check: {len(results)} skills found, {failed} need approval")
     print(f"  Mode: {policy['mode']}" + (" - tool calls are not blocked" if policy["mode"] != "enforce" else " - guards request denial for unapproved skills"))
     print("Next: restart your agent and confirm Skillseal appears in its hooks.")
-    print("Host enforcement has not been tested. Hook timeouts can fail open.")
+    print("Then run: skillseal doctor  (tests the installed hooks with an unsigned skill)")
     return 0
 
 
@@ -240,18 +242,18 @@ def enable_enforcement(agent: str, yes: bool, cwd: Path) -> int:
     target = user_policy_path().expanduser().absolute()
     policy = load_policy(project=cwd)
     if str(target) not in [str(Path(p).absolute()) for p in policy.sources] or not policy.signers:
-        raise SetupError("No user approval policy configured. Use Set up protection in skillseal menu first.")
+        raise SetupError("No user approval policy configured. Run skillseal to set up protection first.")
     # Planning is read-only and reuses the same host-specific hook writers.
     for path, planned in _hook_plan(agent, sys.executable if getattr(sys, "frozen", False) else
                                     (shutil.which("skillseal") or "skillseal")).items():
         if not path.is_file():
-            raise SetupError(f"No {agent} hook configuration found. Use Set up protection in skillseal menu first.")
+            raise SetupError(f"No {agent} hook configuration found. Run skillseal to set up protection first.")
         actual = path.read_bytes()
         changed = json.loads(actual) != json.loads(planned) if path.suffix == ".json" else actual != planned
         if changed:
-            raise SetupError(f"{agent} hooks need updating. Use Set up protection in skillseal menu before enabling enforcement.")
+            raise SetupError(f"{agent} hooks need updating. Run skillseal and choose Protect before enabling enforcement.")
     results = [verify_skill(skill, policy, use_cache=False)
-               for skill in discover([agent], cwd, policy.skill_roots)]
+               for skill in discover([agent], cwd, policy.skill_roots, nested=True)]
     if not results:
         raise SetupError("No skills discovered here. Open your project and retry before enabling enforcement.")
     failed = [result for result in results if not result.ok]
@@ -264,7 +266,7 @@ def enable_enforcement(agent: str, yes: bool, cwd: Path) -> int:
     raw = json.loads(target.read_text(encoding="utf-8"))
     raw["mode"] = "enforce"
     _apply({target: _json(raw)})
-    print("Enforce mode enabled. Restart your agent and test its hook behavior.")
+    print(f"Enforce mode enabled. Restart your agent, then run: skillseal doctor --agent {agent}")
     return 0
 
 

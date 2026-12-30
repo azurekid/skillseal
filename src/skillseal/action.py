@@ -14,7 +14,8 @@ from pathlib import Path
 from . import SIGNATURE_FILE, SKILL_FILE
 from .agentlens import BATCH_ENV, CACHE_ENV
 from .policy import GITHUB_ISSUER, Policy, Signer
-from .sign import SignError, remove_signature, run_scanner
+from .sign import SignError, content_digest, remove_signature, run_scanner
+from .text import printable
 from .verify import verify_skill
 
 _CREDENTIALS = ("APPROVAL_PRIVATE_KEY", "APPROVAL_CERTIFICATE", "APPROVAL_CERTIFICATE_CHAIN")
@@ -57,10 +58,15 @@ def run() -> int:
     })
     if not skills:
         raise ValueError("no skill folders matched skills")
+    for skill in skills:
+        # Names end up in step outputs and logs, where a line break starts a new entry or command.
+        if printable(skill, len(skill)) != skill:
+            raise ValueError(f"skill folder name contains control or invisible characters: {printable(skill)}")
 
     # Scan before writing any private key to disk. Scanners receive no PEM inputs.
     removed: list[str] = []
     blocked = False
+    scanned: dict[str, str] = {}
     # Scanners still run once per skill; these let an uploading scanner (skillseal scan
     # --agentlens-url) send every selected skill in one request and keep per-skill results.
     scan_cache = tempfile.TemporaryDirectory(prefix="skillseal-scan-", dir=os.environ.get("RUNNER_TEMP"))
@@ -72,6 +78,7 @@ def run() -> int:
             try:
                 if not (path / SKILL_FILE).is_file():
                     raise SignError(f"{skill} has no {SKILL_FILE}")
+                scanned[skill] = content_digest(path)
                 if not scan:
                     continue
                 print(f"Scanning: {skill}", flush=True)
@@ -150,6 +157,11 @@ def run() -> int:
         signed = []
         for skill in skills:
             path = Path(skill)
+            if content_digest(path) != scanned[skill]:
+                if remove_signature(path):
+                    removed.append(skill)
+                    _output("removed", removed)
+                raise SignError(f"{skill} changed after it was scanned; not signing")
             if os.environ.get("ONLY_CHANGED", "true") == "true" and verify_skill(path, policy, use_cache=False).ok:
                 print(f"unchanged: {skill}")
                 continue

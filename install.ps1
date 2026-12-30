@@ -8,7 +8,8 @@
 param(
     [string]$Version = "latest",
     [string]$ZipPath = "",
-    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Programs\skillseal")
+    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Programs\skillseal"),
+    [switch]$NoSetup
 )
 
 # Runs in a child scope so `irm | iex` does not change preferences in your session.
@@ -57,7 +58,7 @@ param(
         $parts = @($userPath -split ";" | Where-Object { $_ })
         if ($parts -notcontains $InstallDir) {
             [Environment]::SetEnvironmentVariable("Path", (($parts + $InstallDir) -join ";"), "User")
-            Write-Host "Added $InstallDir to your user PATH. Open a new terminal to use it."
+            Write-Host "Added $InstallDir to your user PATH."
         }
         if (($env:Path -split ";") -notcontains $InstallDir) { $env:Path = "$env:Path;$InstallDir" }
 
@@ -66,5 +67,14 @@ param(
         Write-Host "Installed: $(Join-Path $InstallDir 'skillseal.exe')"
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+    }
+
+    # Continue with guided setup when someone is watching. It changes nothing without a confirmation.
+    $interactive = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected
+    if ($interactive -and -not $NoSetup -and -not $env:CI -and -not $env:SKILLSEAL_NO_SETUP) {
+        & (Join-Path $InstallDir "skillseal.exe")
+        Write-Host "To come back later, open a new terminal and type: skillseal"
+    } else {
+        Write-Host "Next: open a new terminal and type: skillseal"
     }
 }

@@ -19,7 +19,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import SIGNATURE_FILE
+from . import SIGNATURE_FILE, __version__
 
 MAX_ENTRIES = 5000
 
@@ -46,7 +46,8 @@ def skill_digest(root: Path, files: list[str]) -> str:
 
 def content_key(root: Path, files: list[str], sig: Path, policy_fp: str, *, digest: str | None = None) -> str:
     h = hashlib.sha256()
-    h.update(b"skillseal-v2\0" + policy_fp.encode() + b"\0")
+    # The version is part of the key: a release with stricter checks re-verifies everything once.
+    h.update(b"skillseal-v3\0" + __version__.encode() + b"\0" + policy_fp.encode() + b"\0")
     h.update(hashlib.sha256(sig.read_bytes()).digest())
     h.update((digest if digest is not None else skill_digest(root, files)).encode())
     return h.hexdigest()

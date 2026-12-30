@@ -2,16 +2,34 @@
 
 [Overview](README.md) | [Set up signing](APPROVAL.md) | [Technical reference](REFERENCE.md)
 
-This guide has two parts:
+**Skills are instructions that your AI agent follows. Skillseal makes sure your agent
+only uses the ones you approved, exactly as you approved them.**
 
-1. Install Skillseal.
-2. Choose one trust setup:
-   - use an existing team's approvals,
-   - create approvals for your own GitHub repository, or
-   - create a personal local signing key.
+You need one command and about five minutes. No account, no server, no Python.
 
-No company account or central server is required for personal use.
-Skillseal v0.4.0 or newer is required.
+## The short version
+
+Prefer pictures? The [user guide](USER-GUIDE.md) shows every step on screen.
+
+1. **Install.** [Copy one command](#install-skillseal) into a terminal. When it is done,
+   Skillseal opens by itself.
+2. **Press Enter to set up.** Skillseal finds your agents, shows what it will change and
+   asks before it changes anything. Nothing is blocked yet.
+3. **Review your skills.** For each skill you see what it does and any warnings. Read it,
+   then approve it, skip it or remove it.
+4. **Turn on blocking.** Skillseal offers this when nothing is left to review.
+5. **Close and reopen your agent.**
+
+The recommended next step is always selected, so Enter is usually enough. Use the arrow
+keys to choose something else and Esc to go back. To return later, open a terminal in your
+project and type `skillseal`. The first screen shows whether you are protected:
+
+![Status screen: Claude Code and GitHub Copilot are protected and all skills are approved.](docs/images/protected.png)
+
+Did someone give you a `skillseal-team.zip` file? Choose **My team, and I received a setup
+file** during setup. Skillseal looks for it in your project, Downloads and Desktop folders.
+
+The rest of this guide has the details, the same steps as commands, and team setups.
 
 <a id="step-1-install-skillseal"></a>
 <a id="install-skillseal"></a>
@@ -29,8 +47,9 @@ Open PowerShell and run:
 irm https://raw.githubusercontent.com/azurekid/skillseal/main/install.ps1 | iex
 ```
 
-The installer places `skillseal.exe` in your user `Programs` folder and updates
-your user `PATH`. Close and reopen terminal windows before continuing.
+The installer places `skillseal.exe` in your user `Programs` folder, updates your user
+`PATH` and opens Skillseal. In terminals that were already open, `skillseal` works after
+you reopen them.
 
 ### macOS or Linux
 
@@ -49,12 +68,18 @@ Supported standalone targets:
 | Linux x64, glibc 2.35 or newer | Yes |
 | macOS Intel or Linux ARM | Use the Python package option below |
 
-The macOS/Linux installer adds `~/.local/bin` to the shell `PATH`. Open a new
-terminal, or add it to the current terminal with:
+The macOS/Linux installer adds `~/.local/bin` to the shell `PATH` and opens Skillseal.
+To use the `skillseal` command afterward, open a new terminal, or add it to the current
+terminal with:
 
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
 ```
+
+### Install without opening Skillseal
+
+The installers do not open Skillseal in scripts and CI. To prevent it elsewhere, set the
+environment variable `SKILLSEAL_NO_SETUP=1`.
 
 ### Verify the standalone installation
 
@@ -161,16 +186,20 @@ Continue with [Verify and enable enforcement](#verify-and-enable-enforcement).
 
 ### Option C: Sign locally without GitHub
 
-Run `skillseal`, then choose:
+Open a terminal in your project, run `skillseal` and choose:
 
-**Set up protection** → **Create a personal local signing key and install hooks**.
+**Set up Skillseal** → **I do** → **Yes, set it up**.
 
-After reviewing and confirming the setup:
+This creates a personal approval key, connects the agents found on your computer and
+starts in watch-only (audit) mode. Then choose **Review skills**. For each skill you can:
 
-1. Choose **Scan and sign a local skill**.
-2. Select the skill folder to review.
-3. Confirm signing after the local scan passes.
-4. Restart the agent and continue with the verification steps below.
+- **Read the files**, with hidden characters made visible.
+- **Approve** this exact version. Any later change needs a new approval. With warnings, you
+  confirm twice. Skills with serious findings cannot be approved.
+- **Skip for now.**
+- **Remove this skill.** It moves to `~/.skillseal/removed`; nothing is deleted.
+
+When nothing is left to review, choose **Turn on blocking** and restart your agents.
 
 The private key stays outside the project and is never uploaded. The built-in
 scanner is heuristic and does not replace manual review of instructions or
@@ -184,6 +213,9 @@ setup.
 <a id="verify-and-enable-enforcement"></a>
 
 ## 4. Verify and enable enforcement
+
+The start screen does these steps for you, except the restart and the last test. The
+commands below are for scripts and for team setups.
 
 ### Restart and confirm the hooks
 
@@ -227,15 +259,22 @@ skillseal setup enforce
 Confirm, then restart your agent. This setting also applies to other projects
 using your Skillseal setup.
 
-**Test it once:** create a temporary skill folder named `test-unsigned` in your
+**Test the hooks.** This runs every installed hook against a temporary unsigned
+skill and reports project settings that switch hooks off:
+
+```text
+skillseal doctor
+```
+
+**Then test your agent once.** `doctor` cannot see whether the agent itself loads
+its hooks. Create a temporary skill folder named `test-unsigned` in your
 project's `.agents/skills` folder. For Claude Code, use `.claude/skills` instead.
 Inside it, create `SKILL.md` containing only `This is a test.`
 Ask your agent to list the project files. It should refuse with a Skillseal
 message. Then delete only the temporary `test-unsigned` folder and start a fresh session.
 
 If the agent still runs the command, do not assume blocking is working.
-Check that your agent loads its Skillseal hooks, or ask for help. Copilot hook timeouts can
-allow a command through.
+Check that your agent loads its Skillseal hooks, or ask for help.
 
 ### GitHub.com and hosted coding agents
 
@@ -287,6 +326,9 @@ your Skillseal trust settings stay in place.
 
 | Problem | Next step |
 | --- | --- |
+| Not sure whether you are protected | Run `skillseal` in your project. The first screen shows it. |
+| Your agent stops with a Skillseal message | Run `skillseal` in that project and choose **Review skills**. |
+| The screen looks garbled, or you use a screen reader | Run `skillseal menu --plain` for numbered lists. |
 | `skillseal` is not found | Open a new terminal. If it still fails, rerun the installer. |
 | `demo` or `setup` is not recognized | Update Skillseal. |
 | `UNSIGNED` | Review and sign the skill, or obtain the complete approved copy with its signature. |
@@ -339,7 +381,7 @@ running `skillseal init` without a signer does not establish trust.
 
 ### Stop using Skillseal
 
-Remove its agent connections first:
+Run `skillseal` and choose **More** → **Remove protection from an agent**, or run:
 
 ```text
 skillseal uninstall copilot claude codex gemini opencode --scope user

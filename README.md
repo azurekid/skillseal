@@ -30,10 +30,11 @@ You'll see an approved skill pass, an edited skill fail, and an unsigned skill
 fail. The examples are already signed. No keys to create, no GitHub setup,
 and no changes to your agent or trust settings.
 
-Prefer a menu? Run **`skillseal`** in a terminal (or `skillseal menu`) for guided
-checks, protection setup, local signing, and enforcement. You can create a
-personal signing key without GitHub; existing trust restrictions still apply.
-See [local signing](GETTING-STARTED.md#local-signing-without-github).
+Ready to use it? Run **`skillseal`**. One screen shows whether your agents are protected
+and which skills need your approval, with the next step already selected. You don't need
+GitHub or any knowledge of keys. The [user guide](USER-GUIDE.md) shows every step.
+
+![Reviewing a harmful skill: Skillseal finds that it tells the agent to ignore its instructions, and refuses to approve it.](docs/images/refused.png)
 
 **[Try it on your own projects →](GETTING-STARTED.md#option-b-create-and-manage-approvals-in-github)**
 
@@ -97,13 +98,13 @@ If someone already approves skills for you, use their trusted package instead.
 
 Restart your agent. Once your skills pass `skillseal check`, use
 `skillseal setup enforce` to enable blocking and
-[test it](GETTING-STARTED.md#check-and-switch-on-blocking).
+[test it](GETTING-STARTED.md#verify-and-enable-enforcement).
 
 Working with others later? Share that public package through a trusted channel.
 They can verify your approvals without receiving your private signing key.
 
 **Supports GitHub Copilot, Claude Code, Codex, Gemini CLI and OpenCode.**
-Copilot is the default; the [setup guide](GETTING-STARTED.md#join-your-team)
+Copilot is the default; the [setup guide](GETTING-STARTED.md#option-a-use-approvals-from-someone-you-trust)
 shows how to choose another agent. Guided setup requires **v0.4.0 or newer**.
 
 ## What this does—and doesn't—promise
@@ -114,10 +115,11 @@ sign. A valid signature on a bad skill is still a bad skill.
 
 It's a guard, not a sandbox. It doesn't stop an agent from reading Markdown,
 undo past actions, or magically make every agent integration fail closed.
-Blocking depends on working hooks; Copilot timeouts can allow commands through.
+Blocking depends on working hooks, and a project's own settings can switch hooks off
+in several agents. `skillseal doctor` tests the installed hooks and reports such projects.
 And a withdrawn approval only reaches an offline machine when its policy is updated.
 
-That's why [testing your agent's blocking behavior](GETTING-STARTED.md#check-and-switch-on-blocking)
+That's why [testing your agent's blocking behavior](GETTING-STARTED.md#verify-and-enable-enforcement)
 is part of setup, not an optional finishing touch.
 Read the [full limits](REFERENCE.md#honest-limits) before relying on enforcement.
 

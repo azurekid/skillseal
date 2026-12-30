@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from . import SIGNATURE_FILE, SKILL_FILE
+from .cache import skill_digest
 from .verify import _walk
 
 
@@ -25,6 +26,18 @@ def remove_signature(skill_dir: Path) -> bool:
         raise SignError(f"cannot remove {sig}: {exc}") from exc
     print(f"[REMOVED] {sig}")
     return True
+
+
+def content_digest(skill_dir: Path) -> str:
+    """Digest of what would be signed. Compare before a scan and before signing: only
+    content that the scanner actually saw may be approved."""
+    files, problems = _walk(skill_dir)
+    if problems:
+        raise SignError("; ".join(problems))
+    try:
+        return skill_digest(skill_dir, files)
+    except (OSError, ValueError) as exc:
+        raise SignError(f"cannot read {skill_dir}: {exc}") from exc
 
 
 def run_scanner(command: str, skill_dir: Path, timeout: int = 300) -> tuple[bool, str]:
