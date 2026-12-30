@@ -10,6 +10,9 @@ useful, but anyone can write one, and a harmful skill can make your agent do har
 Skillseal lets you approve the skills you trust. If a skill is new or has changed, you
 find out before your agent uses it.
 
+**Do you use VS Code?** Then start with the [extension](#the-easiest-way-vs-code). Otherwise, follow
+the steps:
+
 1. [Install](#1-install)
 2. [Set up](#2-set-up)
 3. [Review your skills](#3-review-your-skills)
@@ -18,6 +21,32 @@ find out before your agent uses it.
 6. [When your agent stops](#6-when-your-agent-stops)
 
 [Other tasks](#other-tasks) and [questions](#questions) are at the end.
+
+## The easiest way: VS Code
+
+[Install the Skillseal extension](README.md#vs-code) in VS Code. It contains everything, so there is
+nothing else to download.
+
+1. Click the shield in the bar on the left, then **Protect My Agents**.
+
+   ![VS Code with the Skillseal panel and the button "Protect My Agents".](docs/images/vscode-setup.png)
+
+2. Read what will change and choose **Protect**. Then close and reopen your agents.
+
+   ![The question "Protect Claude Code and GitHub Copilot?" with a list of what will change.](docs/images/vscode-confirm-setup.png)
+
+3. Click a skill to read it. Suspicious lines are underlined. Approve it with ✓ or remove it with
+   the trash can.
+
+   ![A skill with an underlined warning in the editor, and the skills to review on the left.](docs/images/vscode-review.png)
+
+4. When nothing is left to review, choose **Turn on blocking**.
+
+Then [check your agent once](#5-check-your-agent-once). Your agents are also protected outside
+VS Code, and when VS Code is closed. To stop, see
+[how to uninstall](vscode/README.md#uninstall).
+
+The rest of this guide shows the same steps in a terminal.
 
 ## 1. Install
 
@@ -29,7 +58,7 @@ Open a terminal, paste one line and press Enter.
 irm https://raw.githubusercontent.com/azurekid/skillseal/main/install.ps1 | iex
 ```
 
-**Mac with Apple silicon, or Linux on x64** (on a Mac, open the app *Terminal*):
+**Mac or Linux** (on a Mac, open the app *Terminal*):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/azurekid/skillseal/main/install.sh | sh
@@ -138,7 +167,7 @@ Your agent stops when a skill is new or has changed. You see a message like this
 ```text
 skillseal: 1 skill not approved (unsigned, changed, revoked or untrusted signer):
   - .../my-project/.claude/skills/commit-messages: invalid: Personal local key: changed: SKILL.md
-To review and approve: open a terminal in this project and run skillseal. Or remove the skill.
+To review and approve: run skillseal in a terminal in this project, or open the Skillseal panel in VS Code.
 ```
 
 Open a terminal in that project, type `skillseal` and choose **Review 1 skill**.

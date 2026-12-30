@@ -54,7 +54,7 @@ def explain(failures: list[Result], limit: int = 8) -> str:
         lines.append(f"  - {printable(r.path, 300)}: {r.status}: {printable(why, 300)}")
     if n > limit:
         lines.append(f"  ... and {n - limit} more")
-    lines.append("To review and approve: open a terminal in this project and run skillseal. Or remove the skill.")
+    lines.append("To review and approve: run skillseal in a terminal in this project, or open the Skillseal panel in VS Code.")
     return "\n".join(lines)
 
 

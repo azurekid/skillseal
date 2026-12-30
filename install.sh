@@ -10,7 +10,9 @@ main() {
     esac
     case "$(uname -s)/$(uname -m)" in
         Darwin/arm64) asset=skillseal-macos-arm64.tar.gz ;;
+        Darwin/x86_64) asset=skillseal-macos-x64.tar.gz ;;
         Linux/x86_64) asset=skillseal-linux-x64.tar.gz ;;
+        Linux/aarch64|Linux/arm64) asset=skillseal-linux-arm64.tar.gz ;;
         *) echo "No ready-made download for this computer. See https://github.com/azurekid/skillseal/blob/main/GETTING-STARTED.md#install-skillseal" >&2; exit 1 ;;
     esac
     case "${HOME:-}" in

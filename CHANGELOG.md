@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- [VS Code extension](vscode/README.md) with the program included. One click protects your agents.
+  Read skills with suspicious lines underlined, then approve or remove them without a terminal.
+- Uninstalling the extension removes the hooks, program, settings, log and personal approval key
+  that it created. A setup made in a terminal is left alone.
+- Standalone versions for Intel Macs and ARM64 Linux.
+- `skillseal editor`, the interface that editor extensions use. It applies the same rules as the
+  start screen.
+
 ## 0.5.0
 
 **After upgrading, run `skillseal install AGENT --scope user` (or setup) again and then

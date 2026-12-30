@@ -1,0 +1,348 @@
+{
+  "name": "skillseal",
+  "displayName": "Skillseal",
+  "description": "See which AI agent skills are new or changed, read them, and approve only the ones you trust.",
+  "version": "0.6.0",
+  "publisher": "azurekid",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/azurekid/skillseal.git",
+    "directory": "vscode"
+  },
+  "homepage": "https://github.com/azurekid/skillseal/blob/main/USER-GUIDE.md",
+  "bugs": {
+    "url": "https://github.com/azurekid/skillseal/issues"
+  },
+  "engines": {
+    "vscode": "^1.96.0"
+  },
+  "categories": [
+    "Other",
+    "AI"
+  ],
+  "keywords": [
+    "ai",
+    "agent",
+    "skills",
+    "security",
+    "copilot",
+    "claude"
+  ],
+  "icon": "media/icon.png",
+  "main": "./dist/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "Skillseal checks files on disk."
+    }
+  },
+  "contributes": {
+    "configuration": {
+      "title": "Skillseal",
+      "properties": {
+        "skillseal.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Full path of the `skillseal` program. Leave empty to find it automatically. A project cannot change this setting."
+        },
+        "skillseal.notifyNewSkills": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a message when a new or changed skill needs your approval."
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "skillseal",
+          "title": "Skillseal",
+          "icon": "media/seal.svg"
+        }
+      ]
+    },
+    "views": {
+      "skillseal": [
+        {
+          "id": "skillseal.protection",
+          "name": "Protection",
+          "contextualTitle": "Skillseal"
+        },
+        {
+          "id": "skillseal.skills",
+          "name": "Skills to review",
+          "contextualTitle": "Skillseal",
+          "when": "skillseal.state == ready"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "skillseal.protection",
+        "when": "skillseal.state == missing",
+        "contents": "Skills are instructions your AI agent follows. Skillseal makes sure it only uses the ones you approved, exactly as you approved them.\n\nThere is no ready-made program for this computer yet. Install the Python package first.\n[Show How](https://github.com/azurekid/skillseal/blob/main/GETTING-STARTED.md#alternative-python-package)\n[Look Again](command:skillseal.refresh)"
+      },
+      {
+        "view": "skillseal.protection",
+        "when": "skillseal.state == outdated",
+        "contents": "This extension needs a newer version of the Skillseal program. Your approvals and settings stay.\n[Update Skillseal](command:skillseal.update)\n[Look Again](command:skillseal.refresh)"
+      },
+      {
+        "view": "skillseal.protection",
+        "when": "skillseal.state == setup",
+        "contents": "Skills are instructions your AI agent follows. Skillseal makes sure it only uses the ones you approved, exactly as you approved them.\n\n[Protect My Agents](command:skillseal.setup)\nNothing is blocked until you turn that on.\n\nDoes your team approve skills? [Use a team setup](command:skillseal.team)."
+      },
+      {
+        "view": "skillseal.protection",
+        "when": "skillseal.state == failed",
+        "contents": "Skillseal could not check this project.\n[Try Again](command:skillseal.refresh)\n[Show Details](command:skillseal.showLog)"
+      }
+    ],
+    "commands": [
+      {
+        "command": "skillseal.setup",
+        "title": "Protect My Agents",
+        "category": "Skillseal"
+      },
+      {
+        "command": "skillseal.refresh",
+        "title": "Check Again",
+        "category": "Skillseal",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "skillseal.protect",
+        "title": "Protect Agents...",
+        "category": "Skillseal"
+      },
+      {
+        "command": "skillseal.approve",
+        "title": "Approve This Version...",
+        "category": "Skillseal",
+        "icon": "$(check)"
+      },
+      {
+        "command": "skillseal.approveClean",
+        "title": "Approve All Skills Without Warnings...",
+        "category": "Skillseal",
+        "icon": "$(check-all)"
+      },
+      {
+        "command": "skillseal.remove",
+        "title": "Remove Skill...",
+        "category": "Skillseal",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "skillseal.read",
+        "title": "Read",
+        "category": "Skillseal",
+        "icon": "$(book)"
+      },
+      {
+        "command": "skillseal.blockingOn",
+        "title": "Turn On Blocking...",
+        "category": "Skillseal"
+      },
+      {
+        "command": "skillseal.blockingOff",
+        "title": "Turn Blocking Off...",
+        "category": "Skillseal"
+      },
+      {
+        "command": "skillseal.test",
+        "title": "Test the Protection",
+        "category": "Skillseal",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "skillseal.terminal",
+        "title": "Open in Terminal",
+        "category": "Skillseal",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "skillseal.explain",
+        "title": "Explain the Problem",
+        "category": "Skillseal"
+      },
+      {
+        "command": "skillseal.showLog",
+        "title": "Show Log",
+        "category": "Skillseal"
+      },
+      {
+        "command": "skillseal.update",
+        "title": "Update the Program",
+        "category": "Skillseal"
+      },
+      {
+        "command": "skillseal.team",
+        "title": "Use a Team Setup",
+        "category": "Skillseal"
+      },
+      {
+        "command": "skillseal.removeAll",
+        "title": "Remove Skillseal from This Computer...",
+        "category": "Skillseal"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "skillseal.setup",
+          "when": "skillseal.state == setup"
+        },
+        {
+          "command": "skillseal.protect",
+          "when": "skillseal.state == ready"
+        },
+        {
+          "command": "skillseal.approve",
+          "when": "false"
+        },
+        {
+          "command": "skillseal.remove",
+          "when": "false"
+        },
+        {
+          "command": "skillseal.read",
+          "when": "false"
+        },
+        {
+          "command": "skillseal.explain",
+          "when": "false"
+        },
+        {
+          "command": "skillseal.approveClean",
+          "when": "skillseal.state == ready && skillseal.clean"
+        },
+        {
+          "command": "skillseal.blockingOn",
+          "when": "skillseal.state == ready && !skillseal.blocking && !skillseal.managed"
+        },
+        {
+          "command": "skillseal.blockingOff",
+          "when": "skillseal.state == ready && skillseal.blocking && !skillseal.managed"
+        },
+        {
+          "command": "skillseal.test",
+          "when": "skillseal.state == ready"
+        },
+        {
+          "command": "skillseal.update",
+          "when": "skillseal.state == outdated"
+        },
+        {
+          "command": "skillseal.team",
+          "when": "skillseal.state == setup"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "skillseal.refresh",
+          "when": "view == skillseal.protection",
+          "group": "navigation@1"
+        },
+        {
+          "command": "skillseal.test",
+          "when": "view == skillseal.protection && skillseal.state == ready",
+          "group": "1@1"
+        },
+        {
+          "command": "skillseal.protect",
+          "when": "view == skillseal.protection && skillseal.state == ready",
+          "group": "1@2"
+        },
+        {
+          "command": "skillseal.blockingOn",
+          "when": "view == skillseal.protection && skillseal.state == ready && !skillseal.blocking && !skillseal.managed",
+          "group": "1@3"
+        },
+        {
+          "command": "skillseal.blockingOff",
+          "when": "view == skillseal.protection && skillseal.state == ready && skillseal.blocking && !skillseal.managed",
+          "group": "1@3"
+        },
+        {
+          "command": "skillseal.terminal",
+          "when": "view == skillseal.protection",
+          "group": "2@1"
+        },
+        {
+          "command": "skillseal.showLog",
+          "when": "view == skillseal.protection",
+          "group": "2@2"
+        },
+        {
+          "command": "skillseal.approveClean",
+          "when": "view == skillseal.skills && skillseal.clean",
+          "group": "navigation@1"
+        },
+        {
+          "command": "skillseal.removeAll",
+          "when": "view == skillseal.protection && skillseal.state != setup && skillseal.state != missing",
+          "group": "3@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "skillseal.approve",
+          "when": "view == skillseal.skills && viewItem == skill.approvable",
+          "group": "inline@1"
+        },
+        {
+          "command": "skillseal.remove",
+          "when": "view == skillseal.skills && viewItem =~ /^skill/",
+          "group": "inline@2"
+        },
+        {
+          "command": "skillseal.read",
+          "when": "view == skillseal.skills && viewItem =~ /^skill/",
+          "group": "1@1"
+        },
+        {
+          "command": "skillseal.approve",
+          "when": "view == skillseal.skills && viewItem == skill.approvable",
+          "group": "1@2"
+        },
+        {
+          "command": "skillseal.remove",
+          "when": "view == skillseal.skills && viewItem =~ /^skill/",
+          "group": "1@3"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "esbuild src/extension.ts src/uninstall.ts --bundle --platform=node --target=node20 --format=cjs --external:vscode --outdir=dist",
+    "build:test": "esbuild test/unit.test.ts test/install.test.ts --bundle --platform=node --target=node20 --format=cjs --external:vscode --outdir=dist-test",
+    "test:unit": "npm run build && npm run build:test && node --test --test-concurrency=1 dist-test/unit.test.js dist-test/install.test.js",
+    "test:e2e": "node test/e2e.mjs",
+    "test": "npm run check && npm run test:unit",
+    "vscode:prepublish": "npm run check && npm run build -- --minify",
+    "package": "node scripts/package.mjs",
+    "vscode:uninstall": "node ./dist/uninstall.js"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "1.96.0",
+    "@vscode/test-electron": "^3.0.0 || ^4.0.0",
+    "@vscode/vsce": "^4.1.1",
+    "playwright-core": "^1.66.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  }
+}
