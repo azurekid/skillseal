@@ -93,7 +93,15 @@ const bar = text => page.locator('.statusbar-item', { hasText: `Skillseal: ${tex
 const row = text => page.locator('.pane-body .monaco-list-row', { hasText: text }).first();
 const dialog = page.locator('.monaco-dialog-box');
 const press = async name => { await dialog.getByRole('button', { name, exact: true }).click(); await dialog.waitFor({ state: 'hidden' }); };
-const action = async (name, title) => { await row(name).hover(); await row(name).getByRole('button', { name: title }).click(); };
+// The buttons of a row show while the pointer is on it. A refresh can replace the row in between, so point again.
+const action = async (name, title) => {
+  for (let i = 0; ; i++) {
+    try {
+      await row(name).hover({ timeout: 5000 });
+      return await row(name).getByRole('button', { name: title }).click({ timeout: 5000 });
+    } catch (error) { if (i === 9) { throw error; } }
+  }
+};
 const signed = name => fs.existsSync(path.join(skills, name, 'skill.oms.sig'));
 const mode = () => JSON.parse(fs.readFileSync(path.join(home, '.config', 'skillseal', 'policy.json'), 'utf8')).mode;
 const quiet = async () => { await page.keyboard.press('Escape'); for (const c of await page.locator('.notifications-toasts .codicon-notifications-clear').all()) { await c.click({ timeout: 1000 }).catch(() => undefined); } };
