@@ -45,6 +45,7 @@ class App {
   private again = false;
   private timer: NodeJS.Timeout | undefined;
   private lastCheck = 0;
+  private shown = '';
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.skillsView = vscode.window.createTreeView('skillseal.skills', { treeDataProvider: this.reviewing });
@@ -202,6 +203,10 @@ class App {
 
   private show(): void {
     const s = this.status;
+    // Drawing the same list again can swallow a click on one of its buttons.
+    const now = JSON.stringify([this.state, s, this.skills, this.servers]);
+    if (now === this.shown) { return; }
+    this.shown = now;
     const context: Record<string, unknown> = {
       state: this.state, blocking: s?.policy.mode === 'enforce', managed: !!s?.policy.managed, mcp: !!s?.mcp?.checked,
       clean: s?.approver === 'you' && clean(this.skills).length > 1,
