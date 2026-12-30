@@ -410,6 +410,12 @@ def cmd_status(a) -> int:
     return 0
 
 
+def cmd_editor(a) -> int:
+    from .editor import run
+
+    return run()
+
+
 def cmd_setup(a) -> int:
     from .setup import SETUP_AGENTS, _answer, enable_enforcement, join_team, organization
 
@@ -448,6 +454,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--project", default=".")
     s.add_argument("--json", action="store_true", help="machine-readable, for editors and scripts")
     s.set_defaults(func=cmd_status)
+
+    s = sub.add_parser("editor", help="interface for editor extensions (reads a JSON request on stdin)")
+    s.set_defaults(func=cmd_editor)
 
     s = sub.add_parser("demo", help="try signed starter skills without changing your settings")
     s.set_defaults(func=cmd_demo)

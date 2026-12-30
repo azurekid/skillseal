@@ -91,7 +91,7 @@ export HOME="$tmp/other-shell" SHELL=/bin/sh
 sh "$repo/install.sh"
 test -f "$HOME/.profile"
 
-export HOME="$tmp/unsupported" TEST_ARCH=aarch64
+export HOME="$tmp/unsupported" TEST_ARCH=riscv64
 if sh "$repo/install.sh"; then echo "Unsupported platform accepted"; exit 1; fi
 test ! -e "$HOME"
 

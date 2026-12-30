@@ -1,0 +1,7 @@
+node_modules/
+dist/
+dist-test/
+.vscode-test/
+*.vsix
+e2e-failure.png
+bundle/

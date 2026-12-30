@@ -209,7 +209,7 @@ where you installed hooks, because existing hooks may point at the old binary.
 The optional shell and PowerShell installers download standalone release
 archives, check SHA256 checksums and install for the current user. They do not
 verify GitHub attestations automatically.
-Standalone builds support Windows x64, macOS Apple silicon and Linux x64 with
+Standalone builds support Windows x64, macOS (Apple silicon and Intel) and Linux (x64 and ARM64) with
 glibc 2.35+; use a Python 3.10+ installation on other systems.
 Close running agents before updating. If `skillseal` is not on PATH, open a
 new terminal. For a Python install use `pipx ensurepath` or `uv tool update-shell`.
@@ -451,6 +451,11 @@ have a setup confirmation.
   It reads only, runs no hooks and always exits 0. `next` is one of `fix-policy`, `set-up`,
   `fix-project`, `protect`, `review`, `turn-on-blocking` or `nothing`. For a pass/fail result
   use `check` or `doctor`.
+* `skillseal editor` is the interface for editor extensions. It reads one JSON request from
+  stdin, such as `{"action": "status", "project": "/full/path"}`, and prints one JSON answer with
+  `protocol`, `ok` and, when refused, `message`. Actions: `status`, `reviews`, `setup`, `protect`,
+  `approve`, `remove`, `blocking`, `test` and `uninstall`. `approve` needs the `digest` from `reviews` and
+  refuses HIGH and CRITICAL findings. The editor must ask the user before it changes anything.
 * **Set up** creates an EC P-256 key in `~/.skillseal-authorities`, trusts it in the user
   policy and installs user hooks, after one confirmation. If one file cannot be written,
   none are changed. New policies start in audit mode; existing ones keep their mode, signers
@@ -483,6 +488,7 @@ skillseal digest     DIR...             # content identifiers for revoked_skills
 skillseal hook       AGENT [EVENT]      # called by the agent, reads the hook JSON on stdin
 skillseal doctor     [--agent NAME ...] [--project DIR] [--json]
 skillseal status     [--project DIR] [--json]   # what the start screen shows
+skillseal editor                       # called by editor extensions, reads JSON on stdin
 skillseal run        --agent AGENT [--cwd DIR] [--policy FILE] -- COMMAND [ARG...]
 ```
 

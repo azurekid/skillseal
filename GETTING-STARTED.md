@@ -9,7 +9,8 @@ You need one command and about five minutes. No account, no server, no Python.
 
 ## The short version
 
-Prefer pictures? The [user guide](USER-GUIDE.md) shows every step on screen.
+In VS Code, the [Skillseal extension](vscode/README.md) installs and sets up everything with one
+click. Prefer pictures? The [user guide](USER-GUIDE.md) shows every step on screen.
 
 1. **Install.** [Copy one command](#install-skillseal) into a terminal. When it is done,
    Skillseal opens by itself.
@@ -63,10 +64,10 @@ Supported standalone targets:
 
 | System | Supported |
 | --- | --- |
-| macOS Apple silicon | Yes |
+| macOS, Apple silicon or Intel | Yes |
 | Windows x64 | Yes |
-| Linux x64, glibc 2.35 or newer | Yes |
-| macOS Intel or Linux ARM | Use the Python package option below |
+| Linux x64 or ARM64, glibc 2.35 or newer | Yes |
+| Other systems | Use the Python package option below |
 
 The macOS/Linux installer adds `~/.local/bin` to the shell `PATH` and opens Skillseal.
 To use the `skillseal` command afterward, open a new terminal, or add it to the current

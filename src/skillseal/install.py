@@ -73,7 +73,9 @@ def _load_json(path: Path) -> dict:
 
 def _write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    # Keep the file's own line endings; Windows would otherwise turn every \n into \r\n.
+    newline = "\r\n" if path.is_file() and b"\r\n" in path.read_bytes() else "\n"
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline=newline)
 
 
 def _merge_groups(data: dict, event: str, group: dict) -> None:

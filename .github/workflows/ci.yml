@@ -48,6 +48,55 @@ jobs:
         if: runner.os != 'Windows' && matrix.python == '3.13'
         run: sh tests/test_install_sh.sh
 
+  vscode-extension:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: vscode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm run check && npm run test:unit
+      - name: Build the package with the program included, as in a release
+        run: |
+          python -m pip install --quiet .. "pyinstaller>=6.10"
+          ../packaging/build.sh
+          cd ../dist
+          if [ "$RUNNER_OS" = Windows ]; then target=win32-x64 archive=skillseal.zip; 7z a -tzip -bso0 $archive skillseal
+          elif [ "$RUNNER_OS" = macOS ]; then target=darwin-arm64 archive=skillseal.tar.gz; tar -czf $archive skillseal
+          else target=linux-x64 archive=skillseal.tar.gz; tar -czf $archive skillseal; fi
+          cd ../vscode
+          node scripts/package.mjs $target ../dist/$archive
+          echo "VSIX=skillseal-vscode-$target.vsix" >> "$GITHUB_ENV"
+      - name: Install it in VS Code, use it, and uninstall it
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a node test/e2e.mjs "$VSIX" "$RUNNER_TEMP/screens"
+          else node test/e2e.mjs "$VSIX" "$RUNNER_TEMP/screens"; fi
+        env:
+          VSCODE_CACHE: ${{ runner.temp }}/vscode
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vscode-screens-${{ matrix.os }}
+          path: ${{ runner.temp }}/screens
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.VSIX }}
+          path: vscode/${{ env.VSIX }}
+          if-no-files-found: error
+
   sigstore-e2e:
     # Real keyless signing with this workflow's identity, then verification.
     if: github.event_name != 'pull_request'

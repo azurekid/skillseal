@@ -99,6 +99,10 @@ jobs:
             asset: skillseal-windows-x64.zip
           - os: ubuntu-22.04
             asset: skillseal-linux-x64.tar.gz
+          - os: ubuntu-22.04-arm
+            asset: skillseal-linux-arm64.tar.gz
+          - os: macos-15-intel
+            asset: skillseal-macos-x64.tar.gz
           - os: macos-latest
             asset: skillseal-macos-arm64.tar.gz
     runs-on: ${{ matrix.os }}
@@ -181,9 +185,52 @@ jobs:
           path: ${{ matrix.asset }}
           if-no-files-found: error
 
+  vscode-extension:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        working-directory: vscode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          path: programs
+          pattern: skillseal-*
+          merge-multiple: true
+      - run: npm ci
+      - name: Package the extension for every system
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_TYPE" != tag || test "$(node -p 'require("./package.json").version')" = "${GITHUB_REF_NAME#v}"
+          p=../programs
+          node scripts/package.mjs win32-x64 $p/skillseal-windows-x64.zip
+          node scripts/package.mjs win32-arm64 $p/skillseal-windows-x64.zip  # Windows on ARM runs x64 programs
+          node scripts/package.mjs darwin-arm64 $p/skillseal-macos-arm64.tar.gz
+          node scripts/package.mjs darwin-x64 $p/skillseal-macos-x64.tar.gz
+          node scripts/package.mjs linux-x64 $p/skillseal-linux-x64.tar.gz
+          node scripts/package.mjs linux-arm64 $p/skillseal-linux-arm64.tar.gz
+          node scripts/package.mjs
+      - uses: actions/attest-build-provenance@v2
+        if: github.ref_type == 'tag'
+        with:
+          subject-path: vscode/*.vsix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vscode-extension
+          path: vscode/*.vsix
+          if-no-files-found: error
+
   publish:
     if: github.ref_type == 'tag'
-    needs: [python-package, build, starter]
+    needs: [python-package, build, starter, vscode-extension]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -213,6 +260,23 @@ jobs:
           cd assets
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes \
             skillseal-* SHA256SUMS.txt
+
+  marketplace:
+    # Runs only when the repository has a VS Code Marketplace token.
+    needs: publish
+    runs-on: ubuntu-latest
+    env:
+      VSCE_PAT: ${{ secrets.VSCE_PAT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vscode-extension
+          path: packages
+      - if: env.VSCE_PAT != ''
+        run: |
+          npm ci --prefix vscode
+          vscode/node_modules/.bin/vsce publish --skip-duplicate --packagePath packages/*.vsix
 
   check-install:
     # The one-line installer from the README, against the release that was just published.

@@ -10,7 +10,7 @@ import pytest
 from conftest import console_script, make_skill, write_policy
 from skillseal import cache
 from skillseal.hooks import run_hook
-from skillseal.install import install
+from skillseal.install import install, uninstall
 from skillseal.sign import sign_skill
 from skillseal.verify import _walk
 
@@ -344,3 +344,14 @@ def test_installed_hook_commands_run_in_real_shells(project, keys, tmp_path, age
         else:
             assert r.returncode == 2 and "not approved" in out, (how, r.returncode, out)
     assert ran == 1
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_uninstall_leaves_the_settings_as_they_were(project, isolated_env, newline):
+    settings = isolated_env / ".claude" / "settings.json"
+    settings.parent.mkdir()
+    before = json.dumps({"model": "opus"}, indent=2).replace("\n", newline).encode() + newline.encode()
+    settings.write_bytes(before)
+    install("claude", "user", project, exe="skillseal")
+    uninstall("claude", "user", project)
+    assert settings.read_bytes() == before
