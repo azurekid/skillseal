@@ -105,7 +105,7 @@ They can verify your approvals without receiving your private signing key.
 
 **Supports GitHub Copilot, Claude Code, Codex, Gemini CLI and OpenCode.**
 Copilot is the default; the [setup guide](GETTING-STARTED.md#option-a-use-approvals-from-someone-you-trust)
-shows how to choose another agent. Guided setup requires **v0.4.0 or newer**.
+shows how to choose another agent. The start screen requires **v0.5.0 or newer**.
 
 ## What this does—and doesn't—promise
 

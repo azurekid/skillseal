@@ -87,7 +87,7 @@ environment variable `SKILLSEAL_NO_SETUP=1`.
 skillseal --version
 ```
 
-The version must be `0.4.0` or newer.
+The version must be `0.5.0` or newer. Older versions show a different menu.
 
 If managed-device software controls block the standalone executable, use the
 Python package installation or ask your administrator about the organization's

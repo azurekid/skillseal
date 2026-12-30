@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 **After upgrading, run `skillseal install AGENT --scope user` (or setup) again and then
 `skillseal doctor`.** Hook commands changed; Codex asks you to approve them again.
@@ -61,7 +61,7 @@
 - Limit the audit log to about 10 MB and make new logs readable by the owner only.
 - Find the repository policy from subfolders. Fix broken links in the documentation.
 
-### Previously merged
+### Also in this release
 
 - Present Skillseal as part of the AgentLens family, with cross-links between
   the projects. The package, `skillseal` command, action, configuration paths
