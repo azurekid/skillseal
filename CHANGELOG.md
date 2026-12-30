@@ -18,6 +18,7 @@
 - The installers open Skillseal when they finish. Set `SKILLSEAL_NO_SETUP=1` to prevent this;
   scripts and CI are not affected.
 - `skillseal status [--json]` for scripts and editor extensions.
+- A [user guide](USER-GUIDE.md) with screenshots.
 
 ### Guard bypasses closed
 

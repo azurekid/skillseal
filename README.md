@@ -32,7 +32,9 @@ and no changes to your agent or trust settings.
 
 Ready to use it? Run **`skillseal`**. One screen shows whether your agents are protected
 and which skills need your approval, with the next step already selected. You don't need
-GitHub or any knowledge of keys. See [the short version](GETTING-STARTED.md#the-short-version).
+GitHub or any knowledge of keys. The [user guide](USER-GUIDE.md) shows every step.
+
+![Reviewing a harmful skill: Skillseal finds that it tells the agent to ignore its instructions, and refuses to approve it.](docs/images/refused.png)
 
 **[Try it on your own projects →](GETTING-STARTED.md#option-b-create-and-manage-approvals-in-github)**
 

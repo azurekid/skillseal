@@ -9,6 +9,8 @@ You need one command and about five minutes. No account, no server, no Python.
 
 ## The short version
 
+Prefer pictures? The [user guide](USER-GUIDE.md) shows every step on screen.
+
 1. **Install.** [Copy one command](#install-skillseal) into a terminal. When it is done,
    Skillseal opens by itself.
 2. **Press Enter to set up.** Skillseal finds your agents, shows what it will change and
@@ -22,17 +24,7 @@ The recommended next step is always selected, so Enter is usually enough. Use th
 keys to choose something else and Esc to go back. To return later, open a terminal in your
 project and type `skillseal`. The first screen shows whether you are protected:
 
-```text
-Skillseal  ~/code/my-project
-
-  ✓ Claude Code     protected
-  ✓ GitHub Copilot  protected
-  ! 1 of 3 skills needs your approval
-
-› Review 1 skill  recommended
-  More...
-  Quit
-```
+![Status screen: Claude Code and GitHub Copilot are protected and all skills are approved.](docs/images/protected.png)
 
 Did someone give you a `skillseal-team.zip` file? Choose **My team, and I received a setup
 file** during setup. Skillseal looks for it in your project, Downloads and Desktop folders.
